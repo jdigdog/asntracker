@@ -70,6 +70,7 @@ export async function handleSampleIngested(message: SampleIngested, ctx: ModuleC
     sample.reached === true &&
     path.asHash !== null &&
     path.asHash === previousPath.asHash &&
+    inBaseline(baseline, path.asHash) &&
     path.ipHash !== previousPath.ipHash
   ) {
     const id = pathShiftEventId('IP_PATH_SHIFT', sample.sourceId, sample.targetId, target.baselineEpoch, path.ipHash);

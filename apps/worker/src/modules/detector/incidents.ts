@@ -1,4 +1,5 @@
 import {
+  BGP_EVENT_TYPES,
   MAX_PAGE_SIZE,
   makeMessage,
   type BgpState,
@@ -90,7 +91,11 @@ async function groupIntoIncident(ctx: ModuleContext, regionId: string, events: E
   if (joined) {
     await ctx.repos.events.assignIncident([...ours], joined.id);
     const candidate = chooseAnchor(sorted);
-    if (candidate && candidate.id !== joined.anchorEventId) {
+    // A data-plane event can only take over the anchor when it predates the incident (late
+    // delivery); a BGP event can take it over from a data-plane anchor or a later BGP event.
+    const mayImprove =
+      candidate !== null && ((BGP_EVENT_TYPES as readonly string[]).includes(candidate.type) || ms(candidate.occurredAt) < ms(joined.openedAt));
+    if (candidate && mayImprove && candidate.id !== joined.anchorEventId) {
       const current = joined.anchorEventId ? await ctx.repos.events.get(joined.anchorEventId) : null;
       const best = current ? chooseAnchor([current, candidate]) : candidate;
       if (best && best.id !== joined.anchorEventId) await ctx.repos.incidents.setAnchor(joined.id, best.id);
