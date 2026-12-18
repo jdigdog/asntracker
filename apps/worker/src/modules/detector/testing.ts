@@ -1,4 +1,4 @@
-import type { Baseline, BgpState, Hop, Path, Sample, Settings, Target } from '@routemon/contracts';
+import type { Baseline, BgpState, Hop, Path, Sample, Settings, SqlDatabase, SqlResult, SqlStatement, Target } from '@routemon/contracts';
 import type { SampleRuleInput } from './rules/types';
 
 /**
@@ -175,5 +175,42 @@ export function bgpState(origins: { asn: number; peerShare: number }[], override
     campaignAsnsSeen: [],
     rawKey: null,
     ...overrides,
+  };
+}
+
+/* ---------- D1 query counting ---------- */
+
+class CountingStatement implements SqlStatement {
+  constructor(
+    readonly inner: SqlStatement,
+    private readonly counter: { n: number },
+  ) {}
+  bind(...values: unknown[]): SqlStatement {
+    return new CountingStatement(this.inner.bind(...values), this.counter);
+  }
+  first<T>(): Promise<T | null> {
+    this.counter.n += 1;
+    return this.inner.first<T>();
+  }
+  all<T>(): Promise<SqlResult<T>> {
+    this.counter.n += 1;
+    return this.inner.all<T>();
+  }
+  run<T>(): Promise<SqlResult<T>> {
+    this.counter.n += 1;
+    return this.inner.run<T>();
+  }
+}
+
+/** Wraps a database so every executed statement is counted (a batch counts each statement). */
+export function countingDb(db: SqlDatabase): SqlDatabase & { counter: { n: number } } {
+  const counter = { n: 0 };
+  return {
+    counter,
+    prepare: (q) => new CountingStatement(db.prepare(q), counter),
+    batch: <T,>(stmts: SqlStatement[]) => {
+      counter.n += stmts.length;
+      return db.batch<T>(stmts.map((s) => (s as CountingStatement).inner));
+    },
   };
 }

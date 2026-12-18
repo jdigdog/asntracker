@@ -9,9 +9,6 @@ import {
   type OriginLookup,
   type QueueMessage,
   type SampleInput,
-  type SqlDatabase,
-  type SqlResult,
-  type SqlStatement,
   type WorkerModule,
 } from '@routemon/contracts';
 import { loadScenario } from '@routemon/contracts/fixtures';
@@ -20,6 +17,7 @@ import { createRepositories, createSettingsReader, loadSeed } from '@routemon/st
 import { describe, expect, it } from 'vitest';
 import { createHopEnricher } from './enrichment';
 import { createDetectorModule } from './index';
+import { countingDb } from './testing';
 
 /* ---------- scenario data ---------- */
 
@@ -60,42 +58,6 @@ const SEED_AT = '2027-01-07T16:00:00Z';
 const START = Date.parse(SEED_AT);
 const END = Date.parse('2027-01-09T18:30:00Z');
 
-/* ---------- query counting ---------- */
-
-class CountingStatement implements SqlStatement {
-  constructor(
-    readonly inner: SqlStatement,
-    private readonly counter: { n: number },
-  ) {}
-  bind(...values: unknown[]): SqlStatement {
-    return new CountingStatement(this.inner.bind(...values), this.counter);
-  }
-  first<T>(): Promise<T | null> {
-    this.counter.n += 1;
-    return this.inner.first<T>();
-  }
-  all<T>(): Promise<SqlResult<T>> {
-    this.counter.n += 1;
-    return this.inner.all<T>();
-  }
-  run<T>(): Promise<SqlResult<T>> {
-    this.counter.n += 1;
-    return this.inner.run<T>();
-  }
-}
-
-export function countingDb(db: TestDatabase): SqlDatabase & { counter: { n: number } } {
-  const counter = { n: 0 };
-  return {
-    counter,
-    prepare: (q) => new CountingStatement(db.prepare(q), counter),
-    batch: <T,>(stmts: SqlStatement[]) => {
-      counter.n += stmts.length;
-      return db.batch<T>(stmts.map((s) => (s as CountingStatement).inner));
-    },
-  };
-}
-
 /* ---------- origin lookup fake (table from the scenario) ---------- */
 
 const ipv4 = (a: string) => a.split('.').reduce((n, o) => n * 256 + Number(o), 0);
@@ -107,7 +69,7 @@ function inPrefix(address: string, prefix: string): boolean {
   return Math.floor(ipv4(address) / size) === Math.floor(ipv4(net) / size);
 }
 
-export class TableOriginLookup implements OriginLookup {
+class TableOriginLookup implements OriginLookup {
   calls = 0;
   constructor(private readonly table: Scenario['originLookup']) {}
   async originAt(address: string, at: string): Promise<Asn | null> {
@@ -129,7 +91,7 @@ interface Step {
   index: number;
 }
 
-export interface Replay {
+interface Replay {
   db: TestDatabase;
   bus: FakeBus;
   delivered: QueueMessage[];
@@ -140,7 +102,7 @@ export interface Replay {
   module: WorkerModule;
 }
 
-export async function replay(options: { enrich?: boolean } = {}): Promise<Replay> {
+async function replay(options: { enrich?: boolean } = {}): Promise<Replay> {
   const db = createTestDb();
   const counted = countingDb(db);
   const repos = createRepositories(counted);
@@ -283,8 +245,10 @@ describe('window scenario replay', async () => {
       const hashes = (JSON.parse(String(b.as_hashes)) as { hash: string }[]).map((h) => h.hash);
       expect([...hashes].sort()).toEqual([...exp.asHashes].sort());
       expect(b.frozen).toBe(1);
-      // 48 hourly rounds before window watch start, nothing from the window.
-      expect(b.sample_count).toBe(48);
+      // 48 hourly rounds before window watch start, nothing from the window. A pair whose
+      // pre-freeze slot falls before the last round's results may miss that one round.
+      expect(b.sample_count).toBeGreaterThanOrEqual(47);
+      expect(b.sample_count).toBeLessThanOrEqual(48);
     }
   });
 

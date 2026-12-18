@@ -33,6 +33,10 @@ export async function handleSampleIngested(message: SampleIngested, ctx: ModuleC
     ctx.log.warn('detector: target not found', { id: message.id, targetId: sample.targetId });
     return;
   }
+  // Learning and retired targets raise nothing; probe failures are never loss.
+  const evaluable = target.state === 'active' && sample.status === 'ok';
+  if (!evaluable && (!enricher || sample.pathId === null)) return;
+
   const previous = await ctx.repos.samples.previousForPair(sample.sourceId, sample.targetId, sample.measuredAt);
   const pathIds = [sample.pathId, previous?.pathId ?? null].filter((x): x is number => x !== null);
   const paths = pathIds.length > 0 ? await ctx.repos.paths.getMany(pathIds) : [];
@@ -47,8 +51,7 @@ export async function handleSampleIngested(message: SampleIngested, ctx: ModuleC
     if (res.repointed) sample.pathId = path.id;
   }
 
-  // Learning and retired targets raise nothing; probe failures are never loss.
-  if (target.state !== 'active' || sample.status !== 'ok') return;
+  if (!evaluable) return;
 
   const settings = await ctx.settings.all();
   const rules = activeRules(settings).filter((r) => r.accepts.includes('sample'));
