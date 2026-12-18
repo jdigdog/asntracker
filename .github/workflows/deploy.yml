@@ -46,7 +46,7 @@ jobs:
         run: |
           if [ ! -f apps/worker/wrangler.toml ]; then
             echo "present=false" >> "$GITHUB_OUTPUT"
-          elif grep -q '"REPLACE_WITH_' apps/worker/wrangler.toml; then
+          elif grep -v '^[[:space:]]*#' apps/worker/wrangler.toml | grep -q 'REPLACE_WITH_'; then
             echo "::notice title=Deploy skipped::apps/worker/wrangler.toml still contains REPLACE_WITH_ placeholders. Replace them with real resource ids to enable deploys."
             echo "present=false" >> "$GITHUB_OUTPUT"
           else

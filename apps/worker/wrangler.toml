@@ -27,6 +27,8 @@ new_sqlite_classes = ["BgpStreamListener"]
 [env.staging]
 name = "routemon-staging"
 workers_dev = true
+# Preview URLs are a separate hostname that the Access application does not cover.
+preview_urls = false
 
 [env.staging.vars]
 ENVIRONMENT = "staging"
