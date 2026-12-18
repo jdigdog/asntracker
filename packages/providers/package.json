@@ -1,0 +1,16 @@
+{
+  "name": "@routemon/providers",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Provider adapters behind the contracts interfaces. index.ts is Lead-owned; each subfolder is owned by its agent.",
+  "exports": {
+    ".": "./index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json"
+  },
+  "dependencies": {
+    "@routemon/contracts": "*"
+  }
+}

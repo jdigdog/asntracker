@@ -1,0 +1,251 @@
+{
+  "synthetic": true,
+  "description": "Before the change: every peer sees the prefix originated by the cloud provider ASN; no campaign ASN in any path. Mapping: origin is the last AS_PATH entry; peerShare is the share of distinct (collector, peer_asn) pairs per origin; campaignAsnPresent matches campaign ASNs at any path position.",
+  "documentedShape": "https://developers.cloudflare.com/api/resources/radar/subresources/bgp/subresources/routes/methods/realtime/",
+  "context": {
+    "prefix": "52.129.96.0/24",
+    "campaignAsns": [
+      402871,
+      402874,
+      402873
+    ],
+    "regionId": "genesys-asn-2027:ap-northeast-2",
+    "polledAt": "2027-01-09T17:05:00Z"
+  },
+  "response": {
+    "success": true,
+    "errors": [],
+    "messages": [],
+    "result": {
+      "meta": {
+        "asn_info": [
+          {
+            "asn": 16509,
+            "as_name": "AMAZON-02",
+            "country_code": "US",
+            "org_name": "Amazon.com, Inc."
+          },
+          {
+            "asn": 402871,
+            "as_name": "GENESYS-APNE2",
+            "country_code": "KR",
+            "org_name": "Genesys"
+          }
+        ],
+        "collectors": [
+          {
+            "collector": "route-views2",
+            "latest_realtime_ts": "2027-01-09T17:04:58Z",
+            "latest_rib_ts": "2027-01-09T16:00:00Z",
+            "latest_updates_ts": "2027-01-09T17:04:58Z",
+            "peers_count": 2,
+            "peers_v4_count": 2,
+            "peers_v6_count": 0
+          },
+          {
+            "collector": "rrc00",
+            "latest_realtime_ts": "2027-01-09T17:04:58Z",
+            "latest_rib_ts": "2027-01-09T16:00:00Z",
+            "latest_updates_ts": "2027-01-09T17:04:58Z",
+            "peers_count": 2,
+            "peers_v4_count": 2,
+            "peers_v6_count": 0
+          },
+          {
+            "collector": "rrc01",
+            "latest_realtime_ts": "2027-01-09T17:04:58Z",
+            "latest_rib_ts": "2027-01-09T16:00:00Z",
+            "latest_updates_ts": "2027-01-09T17:04:58Z",
+            "peers_count": 2,
+            "peers_v4_count": 2,
+            "peers_v6_count": 0
+          },
+          {
+            "collector": "rrc03",
+            "latest_realtime_ts": "2027-01-09T17:04:58Z",
+            "latest_rib_ts": "2027-01-09T16:00:00Z",
+            "latest_updates_ts": "2027-01-09T17:04:58Z",
+            "peers_count": 2,
+            "peers_v4_count": 2,
+            "peers_v6_count": 0
+          },
+          {
+            "collector": "rrc04",
+            "latest_realtime_ts": "2027-01-09T17:04:58Z",
+            "latest_rib_ts": "2027-01-09T16:00:00Z",
+            "latest_updates_ts": "2027-01-09T17:04:58Z",
+            "peers_count": 2,
+            "peers_v4_count": 2,
+            "peers_v6_count": 0
+          }
+        ],
+        "data_time": "2027-01-09T17:05:00Z",
+        "query_time": "2027-01-09T17:05:01Z",
+        "prefix_origins": [
+          {
+            "origin": 16509,
+            "prefix": "52.129.96.0/24",
+            "rpki_validation": "valid",
+            "total_peers": 10,
+            "total_visible": 10,
+            "visibility": 1.0
+          }
+        ]
+      },
+      "routes": [
+        {
+          "as_path": [
+            3356,
+            16509
+          ],
+          "collector": "rrc00",
+          "communities": [
+            "3356:100"
+          ],
+          "prefix": "52.129.96.0/24",
+          "peer_asn": 3356,
+          "timestamp": "2027-01-09T17:05:00Z"
+        },
+        {
+          "as_path": [
+            1299,
+            16509
+          ],
+          "collector": "rrc00",
+          "communities": [
+            "1299:100"
+          ],
+          "prefix": "52.129.96.0/24",
+          "peer_asn": 1299,
+          "timestamp": "2027-01-09T17:05:00Z"
+        },
+        {
+          "as_path": [
+            174,
+            16509
+          ],
+          "collector": "rrc01",
+          "communities": [
+            "174:100"
+          ],
+          "prefix": "52.129.96.0/24",
+          "peer_asn": 174,
+          "timestamp": "2027-01-09T17:05:00Z"
+        },
+        {
+          "as_path": [
+            6939,
+            3356,
+            16509
+          ],
+          "collector": "rrc01",
+          "communities": [
+            "6939:100"
+          ],
+          "prefix": "52.129.96.0/24",
+          "peer_asn": 6939,
+          "timestamp": "2027-01-09T17:05:00Z"
+        },
+        {
+          "as_path": [
+            3257,
+            16509
+          ],
+          "collector": "route-views2",
+          "communities": [
+            "3257:100"
+          ],
+          "prefix": "52.129.96.0/24",
+          "peer_asn": 3257,
+          "timestamp": "2027-01-09T17:05:00Z"
+        },
+        {
+          "as_path": [
+            2914,
+            16509
+          ],
+          "collector": "route-views2",
+          "communities": [
+            "2914:100"
+          ],
+          "prefix": "52.129.96.0/24",
+          "peer_asn": 2914,
+          "timestamp": "2027-01-09T17:05:00Z"
+        },
+        {
+          "as_path": [
+            6453,
+            3356,
+            16509
+          ],
+          "collector": "rrc03",
+          "communities": [
+            "6453:100"
+          ],
+          "prefix": "52.129.96.0/24",
+          "peer_asn": 6453,
+          "timestamp": "2027-01-09T17:05:00Z"
+        },
+        {
+          "as_path": [
+            3491,
+            16509
+          ],
+          "collector": "rrc03",
+          "communities": [
+            "3491:100"
+          ],
+          "prefix": "52.129.96.0/24",
+          "peer_asn": 3491,
+          "timestamp": "2027-01-09T17:05:00Z"
+        },
+        {
+          "as_path": [
+            6762,
+            16509
+          ],
+          "collector": "rrc04",
+          "communities": [
+            "6762:100"
+          ],
+          "prefix": "52.129.96.0/24",
+          "peer_asn": 6762,
+          "timestamp": "2027-01-09T17:05:00Z"
+        },
+        {
+          "as_path": [
+            4637,
+            3356,
+            16509
+          ],
+          "collector": "rrc04",
+          "communities": [
+            "4637:100"
+          ],
+          "prefix": "52.129.96.0/24",
+          "peer_asn": 4637,
+          "timestamp": "2027-01-09T17:05:00Z"
+        }
+      ]
+    }
+  },
+  "expected": {
+    "state": {
+      "prefix": "52.129.96.0/24",
+      "regionId": "genesys-asn-2027:ap-northeast-2",
+      "polledAt": "2027-01-09T17:05:00Z",
+      "origins": [
+        {
+          "asn": 16509,
+          "peerShare": 1.0
+        }
+      ],
+      "distinctPathCount": 10,
+      "peerCount": 10,
+      "collectorCount": 5,
+      "campaignAsnPresent": false,
+      "campaignAsnsSeen": [],
+      "rawKey": null
+    }
+  }
+}

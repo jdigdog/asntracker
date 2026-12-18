@@ -1,0 +1,83 @@
+{
+  "synthetic": true,
+  "description": "One UPDATE announcing two prefixes with the region ASN as origin. Mapping: one BgpUpdate per prefix; messageKey = host:id:prefix:kind; observedAt from the epoch-seconds timestamp.",
+  "documentedShape": "https://ris-live.ripe.net/manual/",
+  "context": {
+    "campaignAsns": [
+      402871,
+      402874,
+      402873
+    ],
+    "prefixRegions": {
+      "52.129.96.0/24": "genesys-asn-2027:ap-northeast-2",
+      "52.129.97.0/24": "genesys-asn-2027:ap-northeast-2"
+    }
+  },
+  "response": {
+    "type": "ris_message",
+    "data": {
+      "timestamp": 1799514180.12,
+      "peer": "192.0.2.250",
+      "peer_asn": "3356",
+      "id": "1799514180.12-192.0.2.250-1",
+      "host": "rrc00",
+      "type": "UPDATE",
+      "path": [
+        3356,
+        16509,
+        402871
+      ],
+      "community": [
+        [
+          3356,
+          100
+        ]
+      ],
+      "origin": "IGP",
+      "announcements": [
+        {
+          "next_hop": "192.0.2.250",
+          "prefixes": [
+            "52.129.96.0/24",
+            "52.129.97.0/24"
+          ]
+        }
+      ],
+      "withdrawals": []
+    }
+  },
+  "expected": {
+    "updates": [
+      {
+        "messageKey": "rrc00:1799514180.12-192.0.2.250-1:52.129.96.0/24:announce",
+        "observedAt": "2027-01-09T17:03:00.120Z",
+        "collector": "rrc00",
+        "peerAsn": 3356,
+        "peerAddress": "192.0.2.250",
+        "prefix": "52.129.96.0/24",
+        "kind": "announce",
+        "asPath": [
+          3356,
+          16509,
+          402871
+        ],
+        "regionId": "genesys-asn-2027:ap-northeast-2"
+      },
+      {
+        "messageKey": "rrc00:1799514180.12-192.0.2.250-1:52.129.97.0/24:announce",
+        "observedAt": "2027-01-09T17:03:00.120Z",
+        "collector": "rrc00",
+        "peerAsn": 3356,
+        "peerAddress": "192.0.2.250",
+        "prefix": "52.129.97.0/24",
+        "kind": "announce",
+        "asPath": [
+          3356,
+          16509,
+          402871
+        ],
+        "regionId": "genesys-asn-2027:ap-northeast-2"
+      }
+    ]
+  }
+}

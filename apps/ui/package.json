@@ -1,0 +1,10 @@
+{
+  "name": "@routemon/ui",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Single-page app. Placeholder until the UI agent picks its stack.",
+  "scripts": {
+    "build": "node scripts/build.mjs"
+  }
+}

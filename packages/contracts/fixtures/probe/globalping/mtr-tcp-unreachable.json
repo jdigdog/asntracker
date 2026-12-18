@@ -1,0 +1,363 @@
+{
+  "synthetic": true,
+  "description": "TCP MTR where every hop after the upstream edge is silent and the target never answers: not reached, loss 100.",
+  "documentedShape": "https://globalping.io/docs/api.globalping.io#get-/v1/measurements/-id-",
+  "context": {
+    "target": "netdiag.apne2.pure.cloud",
+    "excludedSourceAsns": [
+      16509,
+      14618
+    ],
+    "campaignAsns": [
+      402871
+    ]
+  },
+  "response": {
+    "id": "gp-unreach-0001",
+    "type": "mtr",
+    "status": "finished",
+    "createdAt": "2027-01-09T17:02:00.000Z",
+    "updatedAt": "2027-01-09T17:02:31.000Z",
+    "target": "netdiag.apne2.pure.cloud",
+    "probesCount": 1,
+    "locations": [
+      {
+        "city": "Seoul",
+        "limit": 1
+      }
+    ],
+    "measurementOptions": {
+      "protocol": "TCP",
+      "port": 3478,
+      "packets": 3
+    },
+    "results": [
+      {
+        "probe": {
+          "continent": "AS",
+          "region": "Eastern Asia",
+          "country": "KR",
+          "state": null,
+          "city": "Seoul",
+          "asn": 4766,
+          "longitude": 126.98,
+          "latitude": 37.57,
+          "network": "Korea Telecom",
+          "tags": [
+            "eyeball-network"
+          ],
+          "resolvers": [
+            "private"
+          ]
+        },
+        "result": {
+          "status": "finished",
+          "rawOutput": "Host                      Loss% Drop Rcv  Avg  StDev  Javg\n...",
+          "resolvedAddress": "52.129.100.10",
+          "resolvedHostname": "netdiag.apne2.pure.cloud",
+          "hops": [
+            {
+              "resolvedAddress": "192.168.1.1",
+              "resolvedHostname": "192.168.1.1",
+              "asn": [],
+              "stats": {
+                "min": 0.5,
+                "avg": 0.6,
+                "max": 0.7,
+                "stDev": 0.2,
+                "jMin": 0.1,
+                "jAvg": 0.2,
+                "jMax": 0.3,
+                "total": 3,
+                "rcv": 3,
+                "drop": 0,
+                "loss": 0.0
+              },
+              "timings": [
+                {
+                  "rtt": 0.5
+                },
+                {
+                  "rtt": 0.6
+                },
+                {
+                  "rtt": 0.7
+                }
+              ]
+            },
+            {
+              "resolvedAddress": "121.189.3.1",
+              "resolvedHostname": "121.189.3.1",
+              "asn": [
+                4766
+              ],
+              "stats": {
+                "min": 2.1,
+                "avg": 2.333,
+                "max": 2.6,
+                "stDev": 0.2,
+                "jMin": 0.1,
+                "jAvg": 0.2,
+                "jMax": 0.3,
+                "total": 3,
+                "rcv": 3,
+                "drop": 0,
+                "loss": 0.0
+              },
+              "timings": [
+                {
+                  "rtt": 2.1
+                },
+                {
+                  "rtt": 2.3
+                },
+                {
+                  "rtt": 2.6
+                }
+              ]
+            },
+            {
+              "resolvedAddress": "112.174.47.1",
+              "resolvedHostname": "112.174.47.1",
+              "asn": [
+                4766
+              ],
+              "stats": {
+                "min": 3.0,
+                "avg": 3.233,
+                "max": 3.5,
+                "stDev": 0.2,
+                "jMin": 0.1,
+                "jAvg": 0.2,
+                "jMax": 0.3,
+                "total": 3,
+                "rcv": 3,
+                "drop": 0,
+                "loss": 0.0
+              },
+              "timings": [
+                {
+                  "rtt": 3.0
+                },
+                {
+                  "rtt": 3.2
+                },
+                {
+                  "rtt": 3.5
+                }
+              ]
+            },
+            {
+              "resolvedAddress": "99.82.176.1",
+              "resolvedHostname": "99.82.176.1",
+              "asn": [
+                16509
+              ],
+              "stats": {
+                "min": 5.1,
+                "avg": 5.4,
+                "max": 5.8,
+                "stDev": 0.2,
+                "jMin": 0.1,
+                "jAvg": 0.2,
+                "jMax": 0.3,
+                "total": 3,
+                "rcv": 3,
+                "drop": 0,
+                "loss": 0.0
+              },
+              "timings": [
+                {
+                  "rtt": 5.1
+                },
+                {
+                  "rtt": 5.3
+                },
+                {
+                  "rtt": 5.8
+                }
+              ]
+            },
+            {
+              "resolvedAddress": null,
+              "resolvedHostname": null,
+              "asn": [],
+              "stats": {
+                "min": 0,
+                "avg": 0,
+                "max": 0,
+                "stDev": 0,
+                "jMin": 0,
+                "jAvg": 0,
+                "jMax": 0,
+                "total": 3,
+                "rcv": 0,
+                "drop": 3,
+                "loss": 100
+              },
+              "timings": []
+            },
+            {
+              "resolvedAddress": null,
+              "resolvedHostname": null,
+              "asn": [],
+              "stats": {
+                "min": 0,
+                "avg": 0,
+                "max": 0,
+                "stDev": 0,
+                "jMin": 0,
+                "jAvg": 0,
+                "jMax": 0,
+                "total": 3,
+                "rcv": 0,
+                "drop": 3,
+                "loss": 100
+              },
+              "timings": []
+            },
+            {
+              "resolvedAddress": null,
+              "resolvedHostname": null,
+              "asn": [],
+              "stats": {
+                "min": 0,
+                "avg": 0,
+                "max": 0,
+                "stDev": 0,
+                "jMin": 0,
+                "jAvg": 0,
+                "jMax": 0,
+                "total": 3,
+                "rcv": 0,
+                "drop": 3,
+                "loss": 100
+              },
+              "timings": []
+            }
+          ]
+        }
+      }
+    ]
+  },
+  "expected": {
+    "status": "finished",
+    "results": [
+      {
+        "sourceId": null,
+        "status": "ok",
+        "probe": {
+          "asn": 4766,
+          "city": "Seoul",
+          "country": "KR",
+          "network": "Korea Telecom"
+        },
+        "resolvedAddress": "52.129.100.10",
+        "reached": false,
+        "lossPct": 100,
+        "rttAvgMs": null,
+        "rttWorstMs": null,
+        "hops": [
+          {
+            "ttl": 1,
+            "answered": true,
+            "address": "192.168.1.1",
+            "hostname": null,
+            "asn": null,
+            "asnName": null,
+            "sent": 3,
+            "received": 3,
+            "lossPct": 0.0,
+            "rttBestMs": 0.5,
+            "rttAvgMs": 0.6,
+            "rttWorstMs": 0.7
+          },
+          {
+            "ttl": 2,
+            "answered": true,
+            "address": "121.189.3.1",
+            "hostname": null,
+            "asn": 4766,
+            "asnName": null,
+            "sent": 3,
+            "received": 3,
+            "lossPct": 0.0,
+            "rttBestMs": 2.1,
+            "rttAvgMs": 2.333,
+            "rttWorstMs": 2.6
+          },
+          {
+            "ttl": 3,
+            "answered": true,
+            "address": "112.174.47.1",
+            "hostname": null,
+            "asn": 4766,
+            "asnName": null,
+            "sent": 3,
+            "received": 3,
+            "lossPct": 0.0,
+            "rttBestMs": 3.0,
+            "rttAvgMs": 3.233,
+            "rttWorstMs": 3.5
+          },
+          {
+            "ttl": 4,
+            "answered": true,
+            "address": "99.82.176.1",
+            "hostname": null,
+            "asn": 16509,
+            "asnName": null,
+            "sent": 3,
+            "received": 3,
+            "lossPct": 0.0,
+            "rttBestMs": 5.1,
+            "rttAvgMs": 5.4,
+            "rttWorstMs": 5.8
+          },
+          {
+            "ttl": 5,
+            "answered": false,
+            "address": null,
+            "hostname": null,
+            "asn": null,
+            "asnName": null,
+            "sent": 3,
+            "received": 0,
+            "lossPct": null,
+            "rttBestMs": null,
+            "rttAvgMs": null,
+            "rttWorstMs": null
+          },
+          {
+            "ttl": 6,
+            "answered": false,
+            "address": null,
+            "hostname": null,
+            "asn": null,
+            "asnName": null,
+            "sent": 3,
+            "received": 0,
+            "lossPct": null,
+            "rttBestMs": null,
+            "rttAvgMs": null,
+            "rttWorstMs": null
+          },
+          {
+            "ttl": 7,
+            "answered": false,
+            "address": null,
+            "hostname": null,
+            "asn": null,
+            "asnName": null,
+            "sent": 3,
+            "received": 0,
+            "lossPct": null,
+            "rttBestMs": null,
+            "rttAvgMs": null,
+            "rttWorstMs": null
+          }
+        ]
+      }
+    ]
+  }
+}

@@ -1,0 +1,54 @@
+{
+  "synthetic": true,
+  "description": "Announced prefixes equal to or more specific than a published range (prefix-to-origin lookup, longest prefix match off). Used to build the daily watch list.",
+  "documentedShape": "https://developers.cloudflare.com/api/resources/radar/subresources/bgp/methods/pfx2as/",
+  "context": {
+    "range": "52.129.96.0/20"
+  },
+  "response": {
+    "success": true,
+    "errors": [],
+    "messages": [],
+    "result": {
+      "meta": {
+        "data_time": "2027-01-09T16:00:00Z",
+        "query_time": "2027-01-09T16:00:01Z",
+        "total_peers": 10
+      },
+      "prefix_origins": [
+        {
+          "origin": 16509,
+          "peer_count": 10,
+          "prefix": "52.129.96.0/20",
+          "rpki_validation": "valid"
+        },
+        {
+          "origin": 16509,
+          "peer_count": 10,
+          "prefix": "52.129.96.0/24",
+          "rpki_validation": "valid"
+        },
+        {
+          "origin": 16509,
+          "peer_count": 9,
+          "prefix": "52.129.97.0/24",
+          "rpki_validation": "valid"
+        },
+        {
+          "origin": 402871,
+          "peer_count": 10,
+          "prefix": "52.129.100.0/24",
+          "rpki_validation": "unknown"
+        }
+      ]
+    }
+  },
+  "expected": {
+    "prefixes": [
+      "52.129.100.0/24",
+      "52.129.96.0/20",
+      "52.129.96.0/24",
+      "52.129.97.0/24"
+    ]
+  }
+}

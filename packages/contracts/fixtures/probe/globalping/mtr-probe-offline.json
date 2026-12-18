@@ -1,0 +1,84 @@
+{
+  "synthetic": true,
+  "description": "The chosen probe went offline before running. Recorded as probe_offline, never as loss.",
+  "documentedShape": "https://globalping.io/docs/api.globalping.io#get-/v1/measurements/-id-",
+  "context": {
+    "target": "netdiag.apne2.pure.cloud",
+    "excludedSourceAsns": [
+      16509,
+      14618
+    ],
+    "campaignAsns": [
+      402871
+    ]
+  },
+  "response": {
+    "id": "gp-offline-0001",
+    "type": "mtr",
+    "status": "finished",
+    "createdAt": "2027-01-09T17:02:00.000Z",
+    "updatedAt": "2027-01-09T17:02:31.000Z",
+    "target": "netdiag.apne2.pure.cloud",
+    "probesCount": 1,
+    "locations": [
+      {
+        "city": "Seoul",
+        "limit": 1
+      }
+    ],
+    "measurementOptions": {
+      "protocol": "TCP",
+      "port": 3478,
+      "packets": 3
+    },
+    "results": [
+      {
+        "probe": {
+          "continent": "AS",
+          "region": "Eastern Asia",
+          "country": "KR",
+          "state": null,
+          "city": "Seoul",
+          "asn": 4766,
+          "longitude": 126.98,
+          "latitude": 37.57,
+          "network": "Korea Telecom",
+          "tags": [
+            "eyeball-network"
+          ],
+          "resolvers": [
+            "private"
+          ]
+        },
+        "result": {
+          "status": "offline",
+          "rawOutput": "",
+          "resolvedAddress": null,
+          "resolvedHostname": null,
+          "hops": []
+        }
+      }
+    ]
+  },
+  "expected": {
+    "status": "finished",
+    "results": [
+      {
+        "sourceId": null,
+        "status": "probe_offline",
+        "probe": {
+          "asn": 4766,
+          "city": "Seoul",
+          "country": "KR",
+          "network": "Korea Telecom"
+        },
+        "resolvedAddress": null,
+        "reached": null,
+        "lossPct": null,
+        "rttAvgMs": null,
+        "rttWorstMs": null,
+        "hops": []
+      }
+    ]
+  }
+}

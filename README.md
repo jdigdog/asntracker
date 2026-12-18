@@ -13,4 +13,45 @@ Starter kit for building the monitor with Claude Code agents.
 
 Start with `docs/KICKOFF.md`.
 
-No application code exists yet; the Lead agent creates the workspace in Phase 0.
+## Workspace
+
+| Package | Path | Owner |
+| --- | --- | --- |
+| `@routemon/contracts` | `packages/contracts` | Lead: types, interfaces, messages, migrations, route spec, fixtures |
+| `@routemon/storage` | `packages/storage` | Lead: D1 repository implementations and the seed loader |
+| `@routemon/providers` | `packages/providers` | `index.ts` Lead; each subfolder its agent |
+| `@routemon/worker` | `apps/worker` | `src/index.ts`, `src/runtime.ts`, `wrangler.toml` Lead; `src/modules/<name>` its agent |
+| `@routemon/ui` | `apps/ui` | UI agent |
+
+```sh
+npm ci                 # install (Node 22.13 or later)
+npm run typecheck      # tsc over every workspace
+npm test               # vitest: contracts, storage, providers, worker, guardrails
+npm run build          # contracts dist + UI dist
+npm run seed:sql -- --out seed.sql   # fill-only seed SQL for wrangler d1 execute
+npm run openapi:build      # regenerate packages/contracts/openapi/openapi.json
+npm run fixtures:scenario  # regenerate the window scenario fixtures
+```
+
+`tests/guardrails.test.ts` enforces the modularity checks in `CLAUDE.md`.
+
+## Deploys
+
+`.github/workflows/deploy.yml` deploys only from `main`: on every push to staging, and to
+production by a manual run. Before it migrates, it runs typecheck and tests. It then applies
+D1 migrations and the fill-only seed, and deploys.
+
+- **Required GitHub setting:** in repo Settings, Environments, create `staging` and
+  `production`, and add a required-reviewer rule to `production`. The deploy job runs in the
+  environment it targets, so production deploys then wait for that approval.
+- **Placeholders block every environment.** The guard skips the deploy while
+  `apps/worker/wrangler.toml` contains any `REPLACE_WITH_` value, in either environment.
+  Staging will not deploy until the production placeholders are replaced too.
+- **Seeding happens once per campaign.** The seed inserts regions, sources and targets only
+  on a campaign's first run (it writes a `seed_runs` marker), so targets deleted in the
+  admin portal stay deleted. Missing settings keys are filled on every deploy.
+
+Note on npm: npm 10.9 fails to resolve vitest 4.1's optional peer dependencies when it
+changes the dependency tree (`Cannot read properties of null (reading 'edgesOut')`).
+`npm ci` from the committed lockfile works with npm 10. To add or upgrade a dependency, use
+npm 11: `npx npm@11 install <pkg>`.

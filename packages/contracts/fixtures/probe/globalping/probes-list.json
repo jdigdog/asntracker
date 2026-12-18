@@ -1,0 +1,176 @@
+{
+  "synthetic": true,
+  "description": "GET /v1/probes. Two probes are on excluded networks and one more carries a cloud-region tag; selection must drop all three.",
+  "documentedShape": "https://globalping.io/docs/api.globalping.io#get-/v1/probes",
+  "context": {
+    "target": "netdiag.apne2.pure.cloud",
+    "excludedSourceAsns": [
+      16509,
+      14618
+    ],
+    "campaignAsns": [
+      402871
+    ]
+  },
+  "response": [
+    {
+      "version": "0.39.0",
+      "location": {
+        "continent": "AS",
+        "region": "Eastern Asia",
+        "country": "KR",
+        "state": null,
+        "city": "Seoul",
+        "asn": 4766,
+        "network": "Korea Telecom",
+        "latitude": 0,
+        "longitude": 0
+      },
+      "tags": [
+        "eyeball-network"
+      ],
+      "resolvers": [
+        "private"
+      ]
+    },
+    {
+      "version": "0.39.0",
+      "location": {
+        "continent": "AS",
+        "region": "Eastern Asia",
+        "country": "KR",
+        "state": null,
+        "city": "Seoul",
+        "asn": 16509,
+        "network": "Amazon.com, Inc.",
+        "latitude": 0,
+        "longitude": 0
+      },
+      "tags": [
+        "datacenter-network",
+        "aws-ap-northeast-2"
+      ],
+      "resolvers": [
+        "private"
+      ]
+    },
+    {
+      "version": "0.39.0",
+      "location": {
+        "continent": "AS",
+        "region": "Eastern Asia",
+        "country": "KR",
+        "state": null,
+        "city": "Seoul",
+        "asn": 9318,
+        "network": "SK Broadband",
+        "latitude": 0,
+        "longitude": 0
+      },
+      "tags": [
+        "eyeball-network"
+      ],
+      "resolvers": [
+        "private"
+      ]
+    },
+    {
+      "version": "0.39.0",
+      "location": {
+        "continent": "AS",
+        "region": "Eastern Asia",
+        "country": "JP",
+        "state": null,
+        "city": "Tokyo",
+        "asn": 14618,
+        "network": "Amazon.com, Inc.",
+        "latitude": 0,
+        "longitude": 0
+      },
+      "tags": [
+        "datacenter-network"
+      ],
+      "resolvers": [
+        "private"
+      ]
+    },
+    {
+      "version": "0.39.0",
+      "location": {
+        "continent": "AS",
+        "region": "Eastern Asia",
+        "country": "JP",
+        "state": null,
+        "city": "Tokyo",
+        "asn": 2516,
+        "network": "KDDI CORPORATION",
+        "latitude": 0,
+        "longitude": 0
+      },
+      "tags": [
+        "eyeball-network"
+      ],
+      "resolvers": [
+        "private"
+      ]
+    },
+    {
+      "version": "0.39.0",
+      "location": {
+        "continent": "AS",
+        "region": "Eastern Asia",
+        "country": "SG",
+        "state": null,
+        "city": "Singapore",
+        "asn": 38001,
+        "network": "NewMedia Express",
+        "latitude": 0,
+        "longitude": 0
+      },
+      "tags": [
+        "datacenter-network",
+        "aws-ap-southeast-1"
+      ],
+      "resolvers": [
+        "private"
+      ]
+    }
+  ],
+  "expected": {
+    "eligible": [
+      {
+        "id": null,
+        "city": "Seoul",
+        "country": "KR",
+        "asn": 4766,
+        "network": "Korea Telecom",
+        "tags": [
+          "eyeball-network"
+        ]
+      },
+      {
+        "id": null,
+        "city": "Seoul",
+        "country": "KR",
+        "asn": 9318,
+        "network": "SK Broadband",
+        "tags": [
+          "eyeball-network"
+        ]
+      },
+      {
+        "id": null,
+        "city": "Tokyo",
+        "country": "JP",
+        "asn": 2516,
+        "network": "KDDI CORPORATION",
+        "tags": [
+          "eyeball-network"
+        ]
+      }
+    ],
+    "excludedTagPrefixes": [
+      "aws-"
+    ]
+  }
+}
