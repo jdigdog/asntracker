@@ -121,6 +121,43 @@ describe('source selection on the seeded slots', () => {
     expect(selectSources(plan.sources, worldProbes(), rules, [slot.id]).chosen.map((c) => c.slot.id)).toEqual([slot.id]);
   });
 
+  it('never sends a selector without an ASN', () => {
+    const slot = primaries.find((p) => !plan.sources.some((s) => s.fallbackFor === p.id))!;
+    // The metro's only eligible probe has no ASN: a city-only location could land anywhere.
+    const probes = [...worldProbes([slot.metro]), { id: null, city: slot.metro, country: 'ZZ', asn: null, network: null, tags: [] }];
+    const { chosen, empty } = selectSources(plan.sources, probes, rules);
+    expect(empty.map((s) => s.id)).toEqual([slot.id]);
+    for (const c of chosen) expect(typeof c.selector.asn).toBe('number');
+  });
+
+  it('never sends a city+ASN location that could also land on an excluded probe', () => {
+    const slot = primaries.find((p) => !plan.sources.some((s) => s.fallbackFor === p.id))!;
+    // Same city, same ASN: one eyeball probe and one cloud-tagged probe. The location is unsafe.
+    const shared = 64990;
+    const probes = [
+      ...worldProbes([slot.metro]),
+      probe(slot.metro, shared, ['eyeball-network']),
+      probe(slot.metro, shared, ['datacenter-network', 'aws-zz-9']),
+    ];
+    expect(selectSources(plan.sources, probes, rules).empty.map((s) => s.id)).toEqual([slot.id]);
+    // With a second, clean network in the metro, that one is used instead.
+    const withClean = [...probes, probe(slot.metro, 64991, ['datacenter-network'])];
+    const c = selectSources(plan.sources, withClean, rules).chosen.find((x) => x.slot.id === slot.id)!;
+    expect(c.selector.asn).toBe(64991);
+  });
+
+  it('a location is checked against probes in the same country only when the selector names one', () => {
+    const slot = primaries.find((p) => !plan.sources.some((s) => s.fallbackFor === p.id))!;
+    const probes = [
+      ...worldProbes([slot.metro]),
+      probe(slot.metro, 64992, ['eyeball-network'], 'ZZ'),
+      // Same city name and ASN in another country, cloud-tagged: the selector pins country ZZ.
+      probe(slot.metro, 64992, ['aws-yy-1'], 'YY'),
+    ];
+    const c = selectSources(plan.sources, probes, rules).chosen.find((x) => x.slot.id === slot.id)!;
+    expect(c.selector).toMatchObject({ asn: 64992, country: 'ZZ' });
+  });
+
   it('matches cities regardless of accents and case', () => {
     expect(cityKey('São  Paulo')).toBe(cityKey('sao paulo'));
   });

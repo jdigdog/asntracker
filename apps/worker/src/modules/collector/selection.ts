@@ -61,36 +61,60 @@ export function eligibleProbes(probes: readonly ProbeInfo[], rules: ExclusionRul
   return probes.filter((p) => isEligible(p, rules));
 }
 
-function matchesFor(source: Source, probes: readonly ProbeInfo[]): ProbeInfo[] {
+/** Probes a provider location of this city, country (when set) and ASN can land on. */
+function locationMatches(probes: readonly ProbeInfo[], city: string, country: string | null, asn: Asn): ProbeInfo[] {
+  const key = cityKey(city);
+  return probes.filter((p) => cityKey(p.city) === key && p.asn === asn && (country === null || sameText(p.country, country)));
+}
+
+/**
+ * Selectors a slot can use: one per eligible (ASN, country) in its metro that satisfies the
+ * slot's own country and ASN. A selector always names an ASN, and is offered only when every
+ * probe in the full list that the same location could land on is eligible: a location that
+ * could reach an excluded or cloud-tagged probe is never sent.
+ */
+function safeSelectors(source: Source, all: readonly ProbeInfo[], rules: ExclusionRules): { probe: ProbeInfo; country: string | null }[] {
   const key = cityKey(source.metro);
-  return probes.filter(
+  const eligible = all.filter(
     (p) =>
+      isEligible(p, rules) &&
+      p.asn !== null &&
       cityKey(p.city) === key &&
       (source.country === null || sameText(p.country, source.country)) &&
       (source.asn === null || p.asn === source.asn),
   );
+  const out: { probe: ProbeInfo; country: string | null }[] = [];
+  const seen = new Set<string>();
+  for (const p of eligible) {
+    const country = source.country ?? p.country;
+    const k = `${p.asn}|${(country ?? '').toLowerCase()}`;
+    if (seen.has(k)) continue;
+    seen.add(k);
+    if (locationMatches(all, p.city ?? source.metro, country, p.asn!).every((x) => isEligible(x, rules))) out.push({ probe: p, country });
+  }
+  return out;
 }
 
 /**
  * The ASN to pin a slot to. A slot with its own ASN keeps it. Otherwise the ASN that ran last
- * time is kept while it is still available, so consecutive rounds use the same network; failing
+ * time is kept while it is still safe, so consecutive rounds use the same network; failing
  * that, the network with the most eyeball probes in the metro, then the most probes, then the
  * lowest number.
  */
-function pinAsn(source: Source, matches: readonly ProbeInfo[]): ProbeInfo {
-  const withAsn = matches.filter((p) => p.asn !== null);
-  if (withAsn.length === 0) return matches[0]!;
+function pinAsn(source: Source, options: readonly { probe: ProbeInfo; country: string | null }[], eligible: readonly ProbeInfo[]) {
   const last = source.lastProbe?.asn ?? null;
-  const previous = last === null ? undefined : withAsn.find((p) => p.asn === last);
+  const previous = last === null ? undefined : options.find((o) => o.probe.asn === last);
   if (previous) return previous;
-  const stats = new Map<number, { probe: ProbeInfo; eyeball: number; total: number }>();
-  for (const p of withAsn) {
-    const s = stats.get(p.asn!) ?? { probe: p, eyeball: 0, total: 0 };
-    s.total += 1;
-    if (p.tags.includes(EYEBALL_TAG)) s.eyeball += 1;
-    stats.set(p.asn!, s);
-  }
-  return [...stats.entries()].sort(([a, x], [b, y]) => y.eyeball - x.eyeball || y.total - x.total || a - b)[0]![1].probe;
+  const key = cityKey(source.metro);
+  const score = (asn: number) => {
+    const ps = eligible.filter((p) => p.asn === asn && cityKey(p.city) === key);
+    return { eyeball: ps.filter((p) => p.tags.includes(EYEBALL_TAG)).length, total: ps.length };
+  };
+  return [...options].sort((a, b) => {
+    const x = score(a.probe.asn!);
+    const y = score(b.probe.asn!);
+    return y.eyeball - x.eyeball || y.total - x.total || a.probe.asn! - b.probe.asn!;
+  })[0]!;
 }
 
 /**
@@ -112,19 +136,14 @@ export function selectSources(
     if (only && !only.includes(slot.id) && !fallbacks.some((f) => only.includes(f.id))) continue;
     let picked: SlotChoice | null = null;
     for (const candidate of [slot, ...fallbacks]) {
-      const matches = matchesFor(candidate, eligible);
-      if (matches.length === 0) continue;
-      const probe = pinAsn(candidate, matches);
+      const options = safeSelectors(candidate, probes, rules);
+      if (options.length === 0) continue;
+      const { probe, country } = pinAsn(candidate, options, eligible);
       picked = {
         slot,
         source: candidate,
         fallback: candidate !== slot,
-        selector: {
-          sourceId: candidate.id,
-          city: probe.city ?? candidate.metro,
-          country: candidate.country ?? probe.country,
-          asn: candidate.asn ?? probe.asn,
-        },
+        selector: { sourceId: candidate.id, city: probe.city ?? candidate.metro, country, asn: probe.asn! },
       };
       break;
     }
