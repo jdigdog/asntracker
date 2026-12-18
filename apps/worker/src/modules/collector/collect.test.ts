@@ -13,9 +13,10 @@ import { PROBE_FIXTURES, loadFixture } from '@routemon/contracts/fixtures';
 import { NO_PROVIDERS, captureLogger, createTestContext, createTestDb, fixedClock, FakeRawStore, type TestDatabase } from '@routemon/contracts/testing';
 import { createRepositories, createSettingsReader, loadSeed } from '@routemon/storage';
 import { beforeEach, describe, expect, it } from 'vitest';
+import { clearProbeCache, MAX_FAILURES_PER_TICK, cachedProbes } from './collect';
 import { module } from './index';
 import { BUDGET_WARNING_KEY } from './scheduler';
-import { FakeProbeProvider, okResult, rateLimited } from './testing';
+import { FakeProbeProvider, httpError, okResult, rateLimited, timeoutError } from './testing';
 
 const SEED = JSON.parse(readFileSync(new URL('../../../../../seed/campaign-1.json', import.meta.url), 'utf8')) as unknown;
 const plan = planSeed(SEED, '2026-12-18T00:00:00Z');
@@ -70,6 +71,7 @@ interface Harness {
 }
 
 async function harness(start = '2026-12-24T05:00:00Z', provider = new FakeProbeProvider(probeList())): Promise<Harness> {
+  clearProbeCache();
   const db = createTestDb();
   const repos = createRepositories(db);
   await loadSeed(repos, SEED, { now: '2026-12-18T00:00:00Z' });
@@ -300,8 +302,14 @@ describe('failure handling', () => {
       expect(h.count('SELECT COUNT(*) n FROM samples')).toBe(0);
     }
     expect(h.provider.fetched).toHaveLength(TARGETS * max);
+    // Given up at most MAX_FAILURES_PER_TICK per tick; the rest on the following ticks.
     t += delay * 1000;
     await h.tick(new Date(t).toISOString());
+    expect(h.count(`SELECT COUNT(*) n FROM measurements WHERE status = 'failed'`)).toBe(MAX_FAILURES_PER_TICK);
+    for (let i = 0; i < Math.ceil(TARGETS / MAX_FAILURES_PER_TICK); i++) {
+      t += 60_000;
+      await h.tick(new Date(t).toISOString());
+    }
     expect(h.count(`SELECT COUNT(*) n FROM measurements WHERE status = 'failed'`)).toBe(TARGETS);
     expect(h.count(`SELECT COUNT(*) n FROM samples WHERE status = 'failed' AND loss_pct IS NULL AND reached IS NULL`)).toBe(TARGETS * PRIMARIES);
   });
@@ -394,11 +402,30 @@ describe('budget guard in the scheduler', () => {
     expect((await h.ctx.repos.settings.get(BUDGET_WARNING_KEY))!.updatedAt).toBe(first);
   });
 
-  it('a limits error falls back to the configured cap', async () => {
+  it('unknown limits grant no window or settle speed-up; baseline rounds still go out', async () => {
     const provider = new FakeProbeProvider(probeList(), new Error('limits down'));
     const h = await harness('2027-01-09T17:02:00Z', provider);
     await h.tick();
-    expect((h.bus.drain() as CollectRequested[]).filter((m) => m.mode === 'window').length).toBeGreaterThan(0);
+    expect(h.bus.drain()).toEqual([]);
+    const warning = (await h.ctx.repos.settings.get(BUDGET_WARNING_KEY))!.value as { reasons: string[]; regions: { grantedMinutes: number }[] };
+    expect(warning.reasons).toContain('limits_unknown');
+    expect(warning.regions.every((r) => r.grantedMinutes === 60)).toBe(true);
+    await h.tick('2027-01-09T18:00:00Z');
+    expect(h.bus.drain()).toHaveLength(TARGETS);
+  });
+
+  it('a slow failing limits call still lets the fetch sweep run in the same tick', async () => {
+    const provider = new FakeProbeProvider(probeList());
+    const h = await harness('2026-12-24T05:00:00Z', provider);
+    await h.tick();
+    await h.deliver();
+    provider.limits = timeoutError();
+    provider.limitsDelayMs = 20;
+    // 06:00: a baseline round is due (limits are read) and the 05:00 measurements are due for fetch.
+    await h.tick('2026-12-24T06:00:00Z');
+    const sent = h.bus.drain() as CollectRequested[];
+    expect(sent.filter((m) => m.stage === 'fetch')).toHaveLength(TARGETS);
+    expect(sent.filter((m) => m.stage === 'create')).toHaveLength(TARGETS);
   });
 });
 
@@ -416,4 +443,240 @@ describe('simulated window day through cron and the queue', () => {
     // The provider list is cached, not fetched per measurement.
     expect(h.provider.listCalls).toBeLessThanOrEqual(1440 / 15 + 1);
   }, 60_000);
+});
+
+describe('no second POST once the provider may have accepted a measurement', () => {
+  /** One create message for one target, delivered by hand. */
+  async function oneCreate(h: Harness): Promise<CollectRequested> {
+    await h.tick();
+    const [first] = h.bus.drain() as CollectRequested[];
+    return first!;
+  }
+  const handle = module.handlers!['collect.requested']!;
+
+  it('measurements.create failing once: the redelivery restores the row from the create record', async () => {
+    const h = await harness();
+    const msg = await oneCreate(h);
+    const create = h.ctx.repos.measurements.create.bind(h.ctx.repos.measurements);
+    let failures = 1;
+    h.ctx.repos.measurements.create = async (m) => {
+      if (failures-- > 0) throw new Error('D1 unavailable');
+      return create(m);
+    };
+    await handle(msg, h.ctx);
+    expect(h.count('SELECT COUNT(*) n FROM measurements')).toBe(0);
+    expect(h.log.entries.some((e) => e.level === 'error' && e.fields?.providerRef === 'fake-1')).toBe(true);
+    await handle(msg, h.ctx);
+    expect(h.provider.createCalls).toBe(1);
+    expect(h.count(`SELECT COUNT(*) n FROM measurements WHERE provider_ref = 'fake-1'`)).toBe(1);
+  });
+
+  it('raw.put of the create record failing once after acceptance: no second POST', async () => {
+    const h = await harness();
+    const msg = await oneCreate(h);
+    const put = h.raw.put.bind(h.raw);
+    let failures = 1;
+    h.raw.put = async (key, body, meta) => {
+      if (body.includes('"accepted"') && failures-- > 0) throw new Error('R2 unavailable');
+      return put(key, body, meta);
+    };
+    await handle(msg, h.ctx);
+    await handle(msg, h.ctx);
+    expect(h.provider.createCalls).toBe(1);
+    expect(h.count('SELECT COUNT(*) n FROM measurements')).toBe(1);
+  });
+
+  it('both writes failing after acceptance: the redelivery skips the round instead of POSTing', async () => {
+    const h = await harness();
+    const msg = await oneCreate(h);
+    const put = h.raw.put.bind(h.raw);
+    h.raw.put = async (key, body, meta) => {
+      if (body.includes('"accepted"')) throw new Error('R2 unavailable');
+      return put(key, body, meta);
+    };
+    const create = h.ctx.repos.measurements.create.bind(h.ctx.repos.measurements);
+    let failures = 1;
+    h.ctx.repos.measurements.create = async (m) => {
+      if (failures-- > 0) throw new Error('D1 unavailable');
+      return create(m);
+    };
+    await handle(msg, h.ctx);
+    await handle(msg, h.ctx);
+    expect(h.provider.createCalls).toBe(1);
+    expect(h.log.entries.some((e) => e.message.includes('unknown outcome'))).toBe(true);
+  });
+
+  it('the marker write failing before the POST: the retry POSTs once', async () => {
+    const h = await harness();
+    const msg = await oneCreate(h);
+    const put = h.raw.put.bind(h.raw);
+    let failures = 1;
+    h.raw.put = async (key, body, meta) => {
+      if (failures-- > 0) throw new Error('R2 unavailable');
+      return put(key, body, meta);
+    };
+    await expect(handle(msg, h.ctx)).rejects.toThrow(/R2/);
+    expect(h.provider.createCalls).toBe(0);
+    await handle(msg, h.ctx);
+    expect(h.provider.createCalls).toBe(1);
+    expect(h.count('SELECT COUNT(*) n FROM measurements')).toBe(1);
+  });
+
+  for (const [label, err] of [
+    ['a 202 without an id', () => httpError(202)],
+    ['a timeout', timeoutError],
+  ] as const) {
+    it(`${label} on create: no retry and no second POST on redelivery`, async () => {
+      const h = await harness();
+      const msg = await oneCreate(h);
+      h.provider.createErrors = [err()];
+      await handle(msg, h.ctx);
+      await handle(msg, h.ctx);
+      expect(h.provider.createCalls).toBe(1);
+      expect(h.count('SELECT COUNT(*) n FROM measurements')).toBe(0);
+    });
+  }
+});
+
+describe('deterministic and transient create errors', () => {
+  const handle = module.handlers!['collect.requested']!;
+
+  for (const status of [400, 422]) {
+    it(`HTTP ${status} fails the round once with a logged reason, without throwing`, async () => {
+      const h = await harness();
+      await h.tick();
+      const [msg] = h.bus.drain() as CollectRequested[];
+      h.provider.createErrors = [httpError(status)];
+      await expect(handle(msg!, h.ctx)).resolves.toBeUndefined();
+      expect(h.provider.createCalls).toBe(1);
+      expect(h.log.entries.some((e) => e.level === 'error' && e.message.includes('rejected'))).toBe(true);
+      expect(h.count('SELECT COUNT(*) n FROM measurements')).toBe(0);
+    });
+  }
+
+  it('HTTP 500 throws so the queue retries, and the retry may POST', async () => {
+    const h = await harness();
+    await h.tick();
+    const [msg] = h.bus.drain() as CollectRequested[];
+    h.provider.createErrors = [httpError(503)];
+    await expect(handle(msg!, h.ctx)).rejects.toThrow(/503/);
+    await handle(msg!, h.ctx);
+    expect(h.provider.createCalls).toBe(2);
+    expect(h.count('SELECT COUNT(*) n FROM measurements')).toBe(1);
+  });
+});
+
+describe('rate limits without a retry time', () => {
+  it('back off exponentially, carrying the count on the deferred message, until the round is skipped', async () => {
+    const h = await harness();
+    await h.tick();
+    const first = (h.bus.drain() as CollectRequested[])[0]!;
+    h.provider.createErrors = Array.from({ length: 10 }, () => rateLimited(null));
+    const handle = module.handlers!['collect.requested']!;
+    let msg: CollectRequested | undefined = first;
+    const delays: number[] = [];
+    const ids: string[] = [];
+    while (msg) {
+      await handle(msg, h.ctx);
+      const next = h.bus.delayed.at(-1);
+      if (!next || next.message === msg || next.message.id === msg.id || ids.includes(next.message.id)) break;
+      delays.push(next.delaySeconds!);
+      ids.push(next.message.id);
+      msg = next.message as CollectRequested;
+      h.clock.advanceMinutes(next.delaySeconds! / 60);
+    }
+    // 1, 2, 4, 8, 16 minutes (+1 s); the 30-minute step would pass the next hourly round.
+    expect(delays).toEqual([61, 121, 241, 481, 961]);
+    expect(ids.map((id) => id.split(':')[0])).toEqual(['rl1', 'rl2', 'rl3', 'rl4', 'rl5']);
+    expect(h.log.entries.some((e) => e.message.includes('round skipped'))).toBe(true);
+    expect(h.provider.createCalls).toBe(6);
+  });
+});
+
+describe('never measure from an excluded network', () => {
+  it('a result from a probe on an excluded ASN is stored as failed, with no path, and not recorded as the slot probe', async () => {
+    const h = await harness();
+    await h.tick();
+    await h.deliver();
+    const first = h.provider.created[0]!;
+    h.provider.results.set(first.ref, (request) => ({
+      status: 'finished',
+      raw: {},
+      results: request.probes.map((p, i) =>
+        okResult({ asn: i === 0 ? AMAZON[0]! : (p.asn ?? null), city: p.city, country: p.country ?? null, network: null }),
+      ),
+    }));
+    await h.tick('2026-12-24T05:01:00Z');
+    await h.deliver();
+    const { target_id: targetId } = h.db.sqlite.prepare('SELECT target_id FROM measurements WHERE provider_ref = ?').get(first.ref) as { target_id: string };
+    const bad = h.db.sqlite.prepare('SELECT status, path_id, loss_pct, reached, source_id FROM samples WHERE target_id = ? AND probe_asn = ?').all(targetId, AMAZON[0]!) as {
+      status: string;
+      path_id: number | null;
+      loss_pct: number | null;
+      reached: number | null;
+      source_id: string;
+    }[];
+    expect(bad).toHaveLength(1);
+    expect(bad[0]).toMatchObject({ status: 'failed', path_id: null, loss_pct: null, reached: null });
+    const slot = await h.ctx.repos.sources.get(bad[0]!.source_id);
+    expect(slot!.lastProbe?.asn).not.toBe(AMAZON[0]);
+    expect(h.log.entries.some((e) => e.level === 'error' && e.message.includes('excluded network'))).toBe(true);
+  });
+});
+
+describe('D1 and provider economy', () => {
+  it('the probe list is cached by provider key across provider instances', async () => {
+    clearProbeCache();
+    const a = new FakeProbeProvider(probeList());
+    const b = new FakeProbeProvider(probeList());
+    const now = Date.parse('2026-12-24T05:00:00Z');
+    await cachedProbes(a, now);
+    await cachedProbes(b, now + 60_000);
+    expect(a.listCalls + b.listCalls).toBe(1);
+    await cachedProbes(b, now + 16 * 60_000);
+    expect(b.listCalls).toBe(1);
+  });
+
+  it('the slot probe is recorded only when it changed', async () => {
+    const h = await harness();
+    let calls = 0;
+    const record = h.ctx.repos.sources.recordProbe.bind(h.ctx.repos.sources);
+    h.ctx.repos.sources.recordProbe = async (...args) => {
+      calls += 1;
+      return record(...args);
+    };
+    await h.tick();
+    await h.deliver();
+    await h.tick('2026-12-24T05:01:00Z');
+    await h.deliver();
+    expect(calls).toBe(PRIMARIES);
+    calls = 0;
+    await h.tick('2026-12-24T06:00:00Z');
+    await h.deliver();
+    await h.tick('2026-12-24T06:01:00Z');
+    await h.deliver();
+    expect(calls).toBe(0);
+  });
+
+  it('the fetch sweep runs even when scheduling fails', async () => {
+    const h = await harness();
+    await h.tick();
+    await h.deliver();
+    h.ctx.repos.campaigns.list = async () => {
+      throw new Error('D1 unavailable');
+    };
+    await h.tick('2026-12-24T05:01:00Z');
+    expect((h.bus.drain() as CollectRequested[]).filter((m) => m.stage === 'fetch')).toHaveLength(TARGETS);
+    expect(h.log.entries.some((e) => e.level === 'error' && e.message.includes('scheduling failed'))).toBe(true);
+  });
+
+  it('scheduling runs even when the fetch sweep fails', async () => {
+    const h = await harness();
+    h.ctx.repos.measurements.listDue = async () => {
+      throw new Error('D1 unavailable');
+    };
+    await h.tick();
+    expect(h.bus.drain()).toHaveLength(TARGETS);
+    expect(h.log.entries.some((e) => e.level === 'error' && e.message.includes('fetch sweep failed'))).toBe(true);
+  });
 });

@@ -40,3 +40,14 @@ export function measurementId(message: Pick<CollectRequested, 'emittedAt' | 'req
 
 /** Raw-store safe form of an id. */
 export const storageSafe = (id: string) => id.replace(/[^A-Za-z0-9._-]+/g, '_');
+
+const DEFERRAL = /^rl(\d+):/;
+
+/** How many times a create request was already deferred for rate limiting (from its id). */
+export const deferralCount = (messageId: string) => Number(DEFERRAL.exec(messageId)?.[1] ?? 0);
+
+/**
+ * Id of a create request deferred for the n-th time. A new id per deferral, so the deferral
+ * count travels with the message; the measurement id does not depend on it.
+ */
+export const deferredMessageId = (messageId: string, n: number) => boundedId(`rl${n}:${messageId.replace(DEFERRAL, '')}`);

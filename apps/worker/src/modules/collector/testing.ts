@@ -55,6 +55,10 @@ export class FakeProbeProvider implements ProbeProvider {
   readonly fetched: string[] = [];
   limitsCalls = 0;
   listCalls = 0;
+  /** Every createMeasurement call, including ones that threw. */
+  createCalls = 0;
+  /** Delay before getLimits answers (or rejects). */
+  limitsDelayMs = 0;
   /** Thrown by the next createMeasurement calls, in order. */
   createErrors: Error[] = [];
   /** Per providerRef: what fetchResult returns. Defaults to every selector answering ok. */
@@ -74,11 +78,13 @@ export class FakeProbeProvider implements ProbeProvider {
 
   async getLimits(): Promise<ProbeLimits> {
     this.limitsCalls += 1;
+    if (this.limitsDelayMs > 0) await new Promise((r) => setTimeout(r, this.limitsDelayMs));
     if (this.limits instanceof Error) throw this.limits;
     return this.limits;
   }
 
   async createMeasurement(request: CreateMeasurementRequest): Promise<{ providerRef: string; raw: unknown }> {
+    this.createCalls += 1;
     const err = this.createErrors.shift();
     if (err) throw err;
     const ref = `fake-${this.created.length + 1}`;
@@ -101,3 +107,9 @@ export class FakeProbeProvider implements ProbeProvider {
 }
 
 export const rateLimited = (retryAt: string | null) => new RateLimitedError('rate limited', retryAt);
+
+/** An error shaped like a provider HTTP error with a status code. */
+export const httpError = (status: number) => Object.assign(new Error(`HTTP ${status}`), { status });
+
+/** An error like a request timeout: no status, outcome unknown. */
+export const timeoutError = () => Object.assign(new Error('no response within 15000 ms'), { name: 'ProviderTimeoutError', retryable: true });
