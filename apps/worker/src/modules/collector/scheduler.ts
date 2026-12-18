@@ -28,11 +28,19 @@ export async function onCron(ctx: ModuleContext, at: Date): Promise<void> {
     return;
   }
   const tick = new Date(minuteIso(at));
-  const settings = await ctx.settings.all();
-  for (const campaign of await ctx.repos.campaigns.list()) {
-    await scheduleCampaign(ctx, campaign.id, tick, settings);
-  }
-  await sweepDueFetches(ctx, tick);
+  // Scheduling and the fetch sweep are independent: a failure or a slow provider in one never
+  // stops the other, and one campaign failing does not stop the next.
+  const scheduling = async () => {
+    const settings = await ctx.settings.all();
+    const campaigns = await ctx.repos.campaigns.list();
+    const results = await Promise.allSettled(campaigns.map((c) => scheduleCampaign(ctx, c.id, tick, settings)));
+    results.forEach((r, i) => {
+      if (r.status === 'rejected') ctx.log.error('collector: scheduling failed', { campaignId: campaigns[i]!.id, error: String(r.reason) });
+    });
+  };
+  const [scheduled, swept] = await Promise.allSettled([scheduling(), sweepDueFetches(ctx, tick)]);
+  if (scheduled.status === 'rejected') ctx.log.error('collector: scheduling failed', { error: String(scheduled.reason) });
+  if (swept.status === 'rejected') ctx.log.error('collector: fetch sweep failed', { error: String(swept.reason) });
 }
 
 async function collectableTargets(ctx: ModuleContext, campaignId: string): Promise<Target[]> {
@@ -59,16 +67,22 @@ export async function scheduleCampaign(ctx: ModuleContext, campaignId: string, t
   // under the configured cap, or a region is in an elevated mode (its granted period may differ).
   const preview = planTick({ at: tick, regions, targets, sources: slots, settings, limits: null });
   let limits: ProbeLimits | null = null;
+  let limitsUnknown = false;
   if (preview.due.length > 0 || [...preview.modes.values()].some((m) => m !== 'baseline')) {
     try {
       limits = await ctx.providers.probe!.getLimits();
     } catch (e) {
-      ctx.log.warn('collector: provider limits unavailable; using the configured cap only', { error: String(e) });
+      // Without the provider's limits no speed-up is granted: baseline cadence only.
+      limitsUnknown = true;
+      ctx.log.warn('collector: provider limits unavailable; window and settle run at baseline cadence this tick', { error: String(e) });
     }
   }
-  const plan = limits ? planTick({ at: tick, regions, targets, sources: slots, settings, limits }) : preview;
+  const plan =
+    limits || limitsUnknown
+      ? planTick({ at: tick, regions, targets, sources: slots, settings, limits, allowElevated: !limitsUnknown })
+      : preview;
 
-  await recordBudgetWarning(ctx, tick, plan.decision, plan.droppedForRemaining, limits);
+  await recordBudgetWarning(ctx, tick, plan.decision, plan.droppedForRemaining, limits, limitsUnknown);
 
   const tickIso = tick.toISOString();
   const messages = plan.due.map((d: DueTarget<Target>) =>
@@ -106,9 +120,11 @@ async function recordBudgetWarning(
   decision: BudgetDecision,
   dropped: readonly DueTarget<Target>[],
   limits: ProbeLimits | null,
+  limitsUnknown: boolean,
 ): Promise<void> {
   const reasons: string[] = [];
-  if (decision.degraded.length > 0) reasons.push('hourly_cap');
+  if (limitsUnknown && decision.degraded.length > 0) reasons.push('limits_unknown');
+  else if (decision.degraded.length > 0) reasons.push('hourly_cap');
   if (dropped.length > 0) reasons.push('provider_remaining');
   if (decision.baselineOverCap) reasons.push('baseline_over_cap');
   const signature = JSON.stringify({ reasons, degraded: decision.degraded.map((g) => [g.regionId, g.grantedMinutes]) });

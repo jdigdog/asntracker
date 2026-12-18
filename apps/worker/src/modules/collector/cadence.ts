@@ -91,6 +91,8 @@ export function applyBudget(
   sources: number,
   settings: CadenceSettings,
   limits: ProbeLimits | null,
+  /** False when the provider's limits are unknown: no region gets more than baseline cadence. */
+  allowElevated = true,
 ): BudgetDecision {
   const baseline = settings['cadence.baseline.mtr_minutes'];
   const configuredCap = settings['budget.globalping.hourly_cap'];
@@ -109,6 +111,7 @@ export function applyBudget(
   const baselineOverCap = demand > effectiveCap;
 
   const elevated = regions
+    .filter(() => allowElevated)
     .filter((r) => r.mode !== 'baseline' && modePeriod(r.mode, settings) < baseline)
     .sort((a, b) => PRIORITY[a.mode] - PRIORITY[b.mode] || a.windowStart.localeCompare(b.windowStart) || a.regionId.localeCompare(b.regionId));
   for (const r of elevated) {
@@ -186,9 +189,10 @@ export function planTick<T extends TargetLike>(input: {
   sources: number;
   settings: CadenceSettings;
   limits: ProbeLimits | null;
+  allowElevated?: boolean;
 }): { modes: Map<string, RegionMode>; decision: BudgetDecision; due: DueTarget<T>[]; droppedForRemaining: DueTarget<T>[] } {
   const { modes, loads } = regionLoads(input.regions, input.targets, input.at, input.settings);
-  const decision = applyBudget(loads, input.sources, input.settings, input.limits);
+  const decision = applyBudget(loads, input.sources, input.settings, input.limits, input.allowElevated ?? true);
   let due = dueTargets(input.targets, modes, decision.grants, input.settings, input.at);
   let droppedForRemaining: DueTarget<T>[] = [];
   if (input.limits && due.length * input.sources > input.limits.remaining) {

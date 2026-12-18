@@ -102,6 +102,13 @@ describe('budget guard', () => {
     expect(d.demandPerHour).toBe(484);
   });
 
+  it('unknown provider limits: no region gets more than baseline cadence', () => {
+    const d = applyBudget(twenty({ r00: 'window', r01: 'settle' }), 22, settings, null, false);
+    expect(d.grants.get('r00')!.grantedMinutes).toBe(60);
+    expect(d.grants.get('r01')!.grantedMinutes).toBe(60);
+    expect(d.demandPerHour).toBe(440);
+  });
+
   it('gives windows priority over settle, earliest window first', () => {
     const regions = [load('settle', 'settle', '2027-01-01T00:00:00Z'), load('late', 'window', '2027-01-09T19:00:00Z'), load('early', 'window', '2027-01-09T17:00:00Z')];
     const d = applyBudget(regions, 22, { ...settings, 'budget.globalping.hourly_cap': 66 + 638 }, null);
