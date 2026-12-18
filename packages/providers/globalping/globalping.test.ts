@@ -1,7 +1,18 @@
 import { ProbeInfo, ProbeLimits, ProbeResult, RateLimitedError, type CreateMeasurementRequest } from '@routemon/contracts';
 import { PROBE_FIXTURES, listFixtures, loadFixture, type ProviderFixture } from '@routemon/contracts/fixtures';
 import { describe, expect, it } from 'vitest';
-import { GlobalpingProvider, ProviderHttpError, ProviderTimeoutError, USER_AGENT, create, measurementBody, mapProbeResult, type FetchLike } from './index';
+import {
+  DEFAULT_PACKETS,
+  GlobalpingProvider,
+  MAX_PACKETS,
+  ProviderHttpError,
+  ProviderTimeoutError,
+  USER_AGENT,
+  create,
+  measurementBody,
+  mapProbeResult,
+  type FetchLike,
+} from './index';
 
 /** A fetch that answers every call with one canned response and records the requests. */
 function cannedFetch(status: number, body: unknown, headers: Record<string, string> = {}) {
@@ -121,14 +132,44 @@ describe('request building', () => {
         { city: 'Alpha City', asn: 64500, limit: 1 },
         { city: 'Beta Town', country: 'ZZ', limit: 1 },
       ],
-      measurementOptions: { protocol: 'TCP', packets: 3, port: 3478 },
+      measurementOptions: { protocol: 'TCP', packets: 16, port: 3478 },
     });
   });
 
   it('omits the port for ICMP and supports TCP ping', () => {
-    expect(measurementBody({ ...REQUEST, spec: { type: 'mtr', protocol: 'ICMP', port: 3478 } }).measurementOptions).toEqual({ protocol: 'ICMP', packets: 3 });
-    expect(measurementBody({ ...REQUEST, spec: { type: 'ping', protocol: 'ICMP', port: null } }).measurementOptions).toEqual({ packets: 3 });
-    expect(measurementBody({ ...REQUEST, spec: { type: 'ping', protocol: 'TCP', port: 5061 } }).measurementOptions).toEqual({ packets: 3, protocol: 'TCP', port: 5061 });
+    expect(measurementBody({ ...REQUEST, spec: { type: 'mtr', protocol: 'ICMP', port: 3478 } }).measurementOptions).toEqual({ protocol: 'ICMP', packets: 16 });
+    expect(measurementBody({ ...REQUEST, spec: { type: 'ping', protocol: 'ICMP', port: null } }).measurementOptions).toEqual({ packets: 16 });
+    expect(measurementBody({ ...REQUEST, spec: { type: 'ping', protocol: 'TCP', port: 5061 } }).measurementOptions).toEqual({ packets: 16, protocol: 'TCP', port: 5061 });
+  });
+
+  it('sends the documented maximum of 16 packets by default, for MTR and ping', () => {
+    expect(DEFAULT_PACKETS).toBe(16);
+    expect(MAX_PACKETS).toBe(16);
+  });
+
+  it('the packets option reaches the POST body and is kept within the documented range of 1 to 16', async () => {
+    const sent = async (packets: number | undefined, type: 'mtr' | 'ping' = 'mtr') => {
+      const { fn, calls } = cannedFetch(202, { id: 'm1' });
+      const p = new GlobalpingProvider({ token: 't', fetch: fn, ...(packets !== undefined ? { packets } : {}) });
+      await p.createMeasurement({ ...REQUEST, spec: { type, protocol: 'ICMP', port: null } });
+      return (JSON.parse(String(calls[0]!.init!.body)) as { measurementOptions: { packets: number } }).measurementOptions.packets;
+    };
+    expect(await sent(undefined)).toBe(16);
+    expect(await sent(undefined, 'ping')).toBe(16);
+    expect(await sent(8)).toBe(8);
+    expect(await sent(8, 'ping')).toBe(8);
+    expect(await sent(40)).toBe(16);
+    expect(await sent(0)).toBe(1);
+    expect(await sent(Number.NaN)).toBe(16);
+  });
+
+  it('the packet count leaves the cost unchanged: still one location with limit 1 per slot', () => {
+    // The provider charges one test per probe (the sum of location limits), whatever the
+    // packet count, so raising packets leaves the hourly budget unchanged.
+    for (const packets of [1, 3, 16]) {
+      const body = measurementBody(REQUEST, packets) as { locations: { limit: number }[] };
+      expect(body.locations.reduce((n, l) => n + l.limit, 0)).toBe(REQUEST.probes.length);
+    }
   });
 
   it('refuses to create a measurement with no probes', async () => {

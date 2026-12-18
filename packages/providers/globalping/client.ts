@@ -17,14 +17,25 @@ export interface GlobalpingOptions {
   fetch?: FetchLike;
   baseUrl?: string;
   now?: () => Date;
-  /** Packets per hop (MTR) or in total (ping). */
+  /**
+   * Packets per hop (MTR) or in total (ping). Defaults to DEFAULT_PACKETS; values outside the
+   * documented range are clamped into it. The number of packets does not change the cost: the
+   * provider charges one test per probe, whatever the packet count.
+   */
   packets?: number;
   /** Per-request timeout, covering the response body too. */
   timeoutMs?: number;
 }
 
 export const DEFAULT_BASE_URL = 'https://api.globalping.io/v1';
-export const DEFAULT_PACKETS = 3;
+/** Documented range of measurementOptions.packets, for both MTR (per hop) and ping. */
+export const MIN_PACKETS = 1;
+export const MAX_PACKETS = 16;
+/**
+ * The documented maximum. With the provider default of 3 a hop's loss can only be 0, 33, 67 or
+ * 100 per cent, too coarse for a loss threshold; 16 gives steps of 6.25 points.
+ */
+export const DEFAULT_PACKETS = MAX_PACKETS;
 export const DEFAULT_TIMEOUT_MS = 15_000;
 /** Generic client identification; carries no account or personal details. */
 export const USER_AGENT = 'routemon-collector/1.0';
@@ -54,8 +65,15 @@ export class ProviderTimeoutError extends Error {
   }
 }
 
+/** A whole number of packets within the documented range; anything else falls back to the default. */
+export function packetCount(packets: number | undefined): number {
+  if (packets === undefined || !Number.isFinite(packets)) return DEFAULT_PACKETS;
+  return Math.min(MAX_PACKETS, Math.max(MIN_PACKETS, Math.round(packets)));
+}
+
 /** Request body for POST /v1/measurements: one location entry, limit 1, per source slot. */
 export function measurementBody(request: CreateMeasurementRequest, packets = DEFAULT_PACKETS): Record<string, unknown> {
+  packets = packetCount(packets);
   return {
     type: request.spec.type,
     target: request.host,
@@ -112,7 +130,7 @@ export class GlobalpingProvider implements ProbeProvider {
     this.fetchFn = options.fetch ?? ((input, init) => fetch(input, init));
     this.baseUrl = (options.baseUrl ?? DEFAULT_BASE_URL).replace(/\/$/, '');
     this.now = options.now ?? (() => new Date());
-    this.packets = options.packets ?? DEFAULT_PACKETS;
+    this.packets = packetCount(options.packets);
     this.timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
   }
 

@@ -97,16 +97,23 @@ async function readJson<T>(ctx: ModuleContext, key: string): Promise<T | null> {
 type CreateFailure = 'rate_limited' | 'rejected' | 'server_error' | 'outcome_unknown';
 
 /**
+ * 5xx statuses that come from the provider's own origin and mean it did not run the request:
+ * 500 (internal error) and 503 (unavailable). Any other 5xx, notably a gateway or proxy status
+ * (502, 504, 520-524), may be sent after the origin accepted the measurement.
+ */
+const DEFINITE_SERVER_ERRORS: ReadonlySet<number> = new Set([500, 503]);
+
+/**
  * Why a create failed. Only a definite refusal lets the round be POSTed again: a rate limit, a
- * 4xx or a 5xx. A 2xx without an id, a timeout or a network error may mean the provider is
- * running the measurement already.
+ * 4xx, or a 500 or 503. A 2xx without an id, any other 5xx, a timeout or a network error may
+ * mean the provider is running the measurement already.
  */
 function classifyCreateError(e: unknown): CreateFailure {
   if (e instanceof RateLimitedError) return 'rate_limited';
   const status = (e as { status?: unknown } | null)?.status;
   if (typeof status === 'number') {
     if (status >= 400 && status < 500) return 'rejected';
-    if (status >= 500) return 'server_error';
+    if (DEFINITE_SERVER_ERRORS.has(status)) return 'server_error';
   }
   return 'outcome_unknown';
 }
@@ -177,6 +184,7 @@ export async function handleCreate(message: CollectRequested, ctx: ModuleContext
     } catch (e) {
       const kind = classifyCreateError(e);
       if (kind === 'outcome_unknown') {
+        // The marker stays at posting, so a redelivery skips this round too.
         ctx.log.error('collect: create outcome unknown; round skipped, not POSTed again', { id, targetId, error: String(e) });
         continue;
       }
@@ -208,15 +216,29 @@ export async function handleCreate(message: CollectRequested, ctx: ModuleContext
     };
     // From here on the provider is running it: no failure may lead to another POST.
     const record: CreateRecord = { state: 'accepted', at: iso(now), measurement, selectors, response: created.raw };
+    let recordStored = true;
     try {
       await ctx.raw.put(recordKey, JSON.stringify(record), { measurementId: id, stage: 'create' });
     } catch (e) {
+      recordStored = false;
       ctx.log.error('collect: create record not stored after the provider accepted the measurement', { id, providerRef: created.providerRef, error: String(e) });
     }
     try {
       await ctx.repos.measurements.create(measurement);
     } catch (e) {
-      ctx.log.error('collect: measurement row not stored after the provider accepted it; a redelivery restores it from the create record', {
+      if (recordStored) {
+        // Throw so the queue redelivers: the redelivery restores the row from the accepted
+        // record without POSTing. Targets after this one are created on that redelivery.
+        ctx.log.error('collect: measurement row not stored after the provider accepted it; redelivery restores it from the create record', {
+          id,
+          providerRef: created.providerRef,
+          error: String(e),
+        });
+        throw e;
+      }
+      // Nothing to restore from: the marker is still at posting, so a redelivery would only
+      // skip this round. Go on with the other targets.
+      ctx.log.error('collect: measurement row and create record both lost after the provider accepted it; round skipped', {
         id,
         providerRef: created.providerRef,
         error: String(e),
@@ -438,9 +460,10 @@ export const MAX_FAILURES_PER_TICK = 5;
 /**
  * Claims every measurement whose fetch is due: pushes its next fetch time out by the fetch
  * delay (a lease, so the next tick does not enqueue it again) and enqueues a fetch message.
- * Measurements out of attempts are marked failed, at most MAX_FAILURES_PER_TICK per tick.
+ * Measurements out of attempts are marked failed, at most MAX_FAILURES_PER_TICK per tick; the
+ * rest of them are pushed out by the same lease so they do not fill the next tick's page.
  *
- * D1 queries, worst case: 1 listDue, 1 lease write per claimed measurement (<= 100), 1 target
+ * D1 queries, worst case: 1 listDue, 1 lease write per claimed or pushed-out row (<= 100), 1 target
  * read per distinct target (<= 100), and per failure 3 + 2 per source + 1 (<= 48 for 22
  * sources, so <= 240 for 5 failures): under 450 per tick.
  */
@@ -456,6 +479,9 @@ export async function sweepDueFetches(ctx: ModuleContext, at: Date): Promise<{ e
   for (const m of due) {
     if (m.attempts >= maxAttempts) {
       if (failed >= MAX_FAILURES_PER_TICK) {
+        // Push it out of the due set for one lease, so rows still to be fetched are not crowded
+        // out of the sweep by rows that only wait to be given up.
+        await ctx.repos.measurements.reschedule(m.id, iso(at.getTime() + lease), null);
         deferredFailures += 1;
         continue;
       }

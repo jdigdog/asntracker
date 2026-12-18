@@ -13,7 +13,7 @@ import { PROBE_FIXTURES, loadFixture } from '@routemon/contracts/fixtures';
 import { NO_PROVIDERS, captureLogger, createTestContext, createTestDb, fixedClock, FakeRawStore, type TestDatabase } from '@routemon/contracts/testing';
 import { createRepositories, createSettingsReader, loadSeed } from '@routemon/storage';
 import { beforeEach, describe, expect, it } from 'vitest';
-import { clearProbeCache, MAX_FAILURES_PER_TICK, cachedProbes } from './collect';
+import { clearProbeCache, FETCH_SWEEP_LIMIT, MAX_FAILURES_PER_TICK, cachedProbes, sweepDueFetches } from './collect';
 import { module } from './index';
 import { BUDGET_WARNING_KEY } from './scheduler';
 import { FakeProbeProvider, httpError, okResult, rateLimited, timeoutError } from './testing';
@@ -445,6 +445,29 @@ describe('simulated window day through cron and the queue', () => {
   }, 60_000);
 });
 
+/** max_retries of the collect-requested consumer in wrangler.toml. */
+const QUEUE_MAX_RETRIES = 5;
+
+/**
+ * Delivers one message with queue semantics: a handler that resolves acks it; one that throws
+ * gets it redelivered, up to max_retries times, after which it is dead-lettered. Nothing is
+ * redelivered unless the handler throws.
+ */
+async function viaQueue(message: CollectRequested, ctx: ModuleContext): Promise<{ deliveries: number; acked: boolean }> {
+  const handle = module.handlers!['collect.requested']!;
+  let deliveries = 0;
+  while (deliveries <= QUEUE_MAX_RETRIES) {
+    deliveries += 1;
+    try {
+      await handle(JSON.parse(JSON.stringify(message)) as CollectRequested, ctx);
+      return { deliveries, acked: true };
+    } catch {
+      // retried
+    }
+  }
+  return { deliveries, acked: false };
+}
+
 describe('no second POST once the provider may have accepted a measurement', () => {
   /** One create message for one target, delivered by hand. */
   async function oneCreate(h: Harness): Promise<CollectRequested> {
@@ -454,7 +477,7 @@ describe('no second POST once the provider may have accepted a measurement', () 
   }
   const handle = module.handlers!['collect.requested']!;
 
-  it('measurements.create failing once: the redelivery restores the row from the create record', async () => {
+  it('measurements.create failing once: the handler throws, and the queue redelivery restores the row from the create record', async () => {
     const h = await harness();
     const msg = await oneCreate(h);
     const create = h.ctx.repos.measurements.create.bind(h.ctx.repos.measurements);
@@ -463,12 +486,26 @@ describe('no second POST once the provider may have accepted a measurement', () 
       if (failures-- > 0) throw new Error('D1 unavailable');
       return create(m);
     };
-    await handle(msg, h.ctx);
-    expect(h.count('SELECT COUNT(*) n FROM measurements')).toBe(0);
+    const run = await viaQueue(msg, h.ctx);
+    expect(run.deliveries).toBe(2);
+    expect(run.acked).toBe(true);
     expect(h.log.entries.some((e) => e.level === 'error' && e.fields?.providerRef === 'fake-1')).toBe(true);
-    await handle(msg, h.ctx);
+    expect(h.log.entries.some((e) => e.message.includes('restored from its create record'))).toBe(true);
     expect(h.provider.createCalls).toBe(1);
     expect(h.count(`SELECT COUNT(*) n FROM measurements WHERE provider_ref = 'fake-1'`)).toBe(1);
+    expect(h.count('SELECT COUNT(*) n FROM measurements')).toBe(msg.targetIds.length);
+  });
+
+  it('measurements.create failing on every delivery: retried until dead-lettered, never POSTed again', async () => {
+    const h = await harness();
+    const msg = await oneCreate(h);
+    h.ctx.repos.measurements.create = async () => {
+      throw new Error('D1 unavailable');
+    };
+    const run = await viaQueue(msg, h.ctx);
+    expect(run.acked).toBe(false);
+    expect(run.deliveries).toBe(QUEUE_MAX_RETRIES + 1);
+    expect(h.provider.createCalls).toBe(1);
   });
 
   it('raw.put of the create record failing once after acceptance: no second POST', async () => {
@@ -486,7 +523,24 @@ describe('no second POST once the provider may have accepted a measurement', () 
     expect(h.count('SELECT COUNT(*) n FROM measurements')).toBe(1);
   });
 
-  it('both writes failing after acceptance: the redelivery skips the round instead of POSTing', async () => {
+  it('both writes failing after acceptance: the message is acked (nothing to restore from) and the round is skipped', async () => {
+    const h = await harness();
+    const msg = await oneCreate(h);
+    const put = h.raw.put.bind(h.raw);
+    h.raw.put = async (key, body, meta) => {
+      if (body.includes('"accepted"')) throw new Error('R2 unavailable');
+      return put(key, body, meta);
+    };
+    h.ctx.repos.measurements.create = async () => {
+      throw new Error('D1 unavailable');
+    };
+    const run = await viaQueue(msg, h.ctx);
+    expect(run).toEqual({ deliveries: 1, acked: true });
+    expect(h.provider.createCalls).toBe(1);
+    expect(h.log.entries.some((e) => e.level === 'error' && e.message.includes('both lost'))).toBe(true);
+  });
+
+  it('both writes failing after acceptance: a redelivery skips the round instead of POSTing', async () => {
     const h = await harness();
     const msg = await oneCreate(h);
     const put = h.raw.put.bind(h.raw);
@@ -554,16 +608,37 @@ describe('deterministic and transient create errors', () => {
     });
   }
 
-  it('HTTP 500 throws so the queue retries, and the retry may POST', async () => {
-    const h = await harness();
-    await h.tick();
-    const [msg] = h.bus.drain() as CollectRequested[];
-    h.provider.createErrors = [httpError(503)];
-    await expect(handle(msg!, h.ctx)).rejects.toThrow(/503/);
-    await handle(msg!, h.ctx);
-    expect(h.provider.createCalls).toBe(2);
-    expect(h.count('SELECT COUNT(*) n FROM measurements')).toBe(1);
-  });
+  for (const status of [500, 503]) {
+    it(`HTTP ${status} releases the record and throws so the queue retries, and the retry POSTs`, async () => {
+      const h = await harness();
+      await h.tick();
+      const [msg] = h.bus.drain() as CollectRequested[];
+      h.provider.createErrors = [httpError(status)];
+      await expect(handle(msg!, h.ctx)).rejects.toThrow(String(status));
+      const run = await viaQueue(msg!, h.ctx);
+      expect(run).toEqual({ deliveries: 1, acked: true });
+      expect(h.provider.createCalls).toBe(1 + msg!.targetIds.length);
+      expect(h.count('SELECT COUNT(*) n FROM measurements')).toBe(msg!.targetIds.length);
+    });
+  }
+
+  for (const status of [502, 504, 520, 521, 522, 523, 524]) {
+    it(`gateway HTTP ${status} is an unknown outcome: round skipped with an error log, acked, never POSTed again`, async () => {
+      const h = await harness();
+      await h.tick();
+      const [msg] = h.bus.drain() as CollectRequested[];
+      const first = msg!.targetIds[0]!;
+      h.provider.createErrors = [httpError(status)];
+      const run = await viaQueue(msg!, h.ctx);
+      expect(run).toEqual({ deliveries: 1, acked: true });
+      expect(h.log.entries.some((e) => e.level === 'error' && e.message.includes('outcome unknown') && String(e.fields?.error).includes(String(status)))).toBe(true);
+      // A later delivery of the same message (e.g. a duplicate) still does not POST for that target.
+      await handle(msg!, h.ctx);
+      expect(h.provider.createCalls).toBe(msg!.targetIds.length);
+      expect(h.count('SELECT COUNT(*) n FROM measurements WHERE target_id = ?', first)).toBe(0);
+      expect(h.count('SELECT COUNT(*) n FROM measurements')).toBe(msg!.targetIds.length - 1);
+    });
+  }
 });
 
 describe('rate limits without a retry time', () => {
@@ -678,5 +753,57 @@ describe('D1 and provider economy', () => {
     await h.tick();
     expect(h.bus.drain()).toHaveLength(TARGETS);
     expect(h.log.entries.some((e) => e.level === 'error' && e.message.includes('fetch sweep failed'))).toBe(true);
+  });
+});
+
+describe('fetch sweep with more than a page of measurements past the attempt cap', () => {
+  it('rows waiting to be given up do not crowd pending rows out of the sweep', async () => {
+    const h = await harness();
+    const settings = await h.ctx.settings.all();
+    const maxAttempts = settings['collect.max_fetch_attempts'];
+    const target = plan.targets[0]!;
+    const base = {
+      targetId: target.id,
+      sourceIds: [] as string[],
+      mode: 'baseline' as const,
+      reason: 'scheduled' as const,
+      requestId: null,
+      requestedAt: '2026-12-24T03:00:00.000Z',
+      status: 'pending' as const,
+      error: null,
+    };
+    // More past-cap rows than one sweep page, all due before the pending ones.
+    const stale = FETCH_SWEEP_LIMIT + 20;
+    for (let i = 0; i < stale; i++) {
+      await h.ctx.repos.measurements.create({
+        ...base,
+        id: `stale-${String(i).padStart(3, '0')}`,
+        providerRef: `stale-${i}`,
+        attempts: maxAttempts,
+        nextFetchAt: '2026-12-24T04:00:00.000Z',
+      });
+    }
+    const fresh = ['fresh-1', 'fresh-2', 'fresh-3'];
+    for (const id of fresh) {
+      await h.ctx.repos.measurements.create({ ...base, id, providerRef: id, attempts: 0, nextFetchAt: '2026-12-24T04:30:00.000Z' });
+    }
+
+    const first = await sweepDueFetches(h.ctx, new Date('2026-12-24T05:00:00Z'));
+    expect(first.failed).toBe(MAX_FAILURES_PER_TICK);
+    expect(first.enqueued).toBe(0);
+    h.bus.drain();
+
+    // Next tick: the pending rows are claimed although past-cap rows are still waiting.
+    const second = await sweepDueFetches(h.ctx, new Date('2026-12-24T05:01:00Z'));
+    const fetches = (h.bus.drain() as CollectRequested[]).filter((m) => m.stage === 'fetch').map((m) => m.measurementId);
+    expect(fetches.sort()).toEqual(fresh);
+    expect(second.enqueued).toBe(fresh.length);
+    expect(second.failed).toBe(MAX_FAILURES_PER_TICK);
+
+    // The past-cap rows are still all given up in the end.
+    for (let i = 2; i < 2 + Math.ceil(stale / MAX_FAILURES_PER_TICK) + 2; i++) {
+      await sweepDueFetches(h.ctx, new Date(Date.parse('2026-12-24T05:00:00Z') + i * 60_000));
+    }
+    expect(h.count(`SELECT COUNT(*) n FROM measurements WHERE status = 'failed' AND id LIKE 'stale-%'`)).toBe(stale);
   });
 });
