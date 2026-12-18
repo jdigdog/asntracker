@@ -27,11 +27,13 @@ new_sqlite_classes = ["BgpStreamListener"]
 [env.staging]
 name = "routemon-staging"
 workers_dev = true
+# Preview URLs are a separate hostname that the Access application does not cover.
+preview_urls = false
 
 [env.staging.vars]
 ENVIRONMENT = "staging"
-ACCESS_TEAM_DOMAIN = "REPLACE_WITH_ACCESS_TEAM_DOMAIN"
-ACCESS_AUD = "REPLACE_WITH_STAGING_ACCESS_AUD"
+ACCESS_TEAM_DOMAIN = "digdog.cloudflareaccess.com"
+ACCESS_AUD = "e27359380e0be6cca7a27de6bb3db9295dee9a4b15865b338706e77f433dc119"
 
 [env.staging.triggers]
 crons = ["* * * * *"]
@@ -122,11 +124,13 @@ dead_letter_queue = "routemon-dead-letter-staging"
 
 [env.production]
 name = "routemon-production"
+# Served only on the custom domain, behind the Cloudflare Access application of the same name.
+routes = [{ pattern = "bgptracker.dignon.net", custom_domain = true }]
 
 [env.production.vars]
 ENVIRONMENT = "production"
-ACCESS_TEAM_DOMAIN = "REPLACE_WITH_ACCESS_TEAM_DOMAIN"
-ACCESS_AUD = "REPLACE_WITH_PRODUCTION_ACCESS_AUD"
+ACCESS_TEAM_DOMAIN = "digdog.cloudflareaccess.com"
+ACCESS_AUD = "d286383e834834a212c144bd983783d027c4ed5c27870285dfa012c7ac20be91"
 
 [env.production.triggers]
 crons = ["* * * * *"]
