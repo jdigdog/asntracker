@@ -13,4 +13,29 @@ Starter kit for building the monitor with Claude Code agents.
 
 Start with `docs/KICKOFF.md`.
 
-No application code exists yet; the Lead agent creates the workspace in Phase 0.
+## Workspace
+
+| Package | Path | Owner |
+| --- | --- | --- |
+| `@routemon/contracts` | `packages/contracts` | Lead: types, interfaces, messages, migrations, route spec, fixtures |
+| `@routemon/storage` | `packages/storage` | Lead: D1 repository implementations and the seed loader |
+| `@routemon/providers` | `packages/providers` | `index.ts` Lead; each subfolder its agent |
+| `@routemon/worker` | `apps/worker` | `src/index.ts`, `src/runtime.ts`, `wrangler.toml` Lead; `src/modules/<name>` its agent |
+| `@routemon/ui` | `apps/ui` | UI agent |
+
+```sh
+npm ci                 # install (Node 22.13 or later)
+npm run typecheck      # tsc over every workspace
+npm test               # vitest: contracts, storage, providers, worker, guardrails
+npm run build          # contracts dist + UI dist
+npm run seed:sql -- --out seed.sql   # fill-only seed SQL for wrangler d1 execute
+npm run openapi:build      # regenerate packages/contracts/openapi/openapi.json
+npm run fixtures:scenario  # regenerate the window scenario fixtures
+```
+
+`tests/guardrails.test.ts` enforces the modularity checks in `CLAUDE.md`.
+
+Note on npm: npm 10.9 fails to resolve vitest 4.1's optional peer dependencies when it
+changes the dependency tree (`Cannot read properties of null (reading 'edgesOut')`).
+`npm ci` from the committed lockfile works with npm 10. To add or upgrade a dependency, use
+npm 11: `npx npm@11 install <pkg>`.

@@ -2,7 +2,11 @@ name: Deploy
 
 # Deploys the Worker from GitHub Actions so build agents never hold Cloudflare credentials.
 # Requires repo secrets CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID.
-# Does nothing until the Lead has added apps/worker/wrangler.toml.
+# Does nothing until apps/worker/wrangler.toml exists, and skips with a notice while it still
+# contains REPLACE_WITH_ placeholders (resource ids and Access settings).
+#
+# Before the first deploy to an environment, create its D1 database, R2 bucket and queues
+# (names in apps/worker/wrangler.toml) and replace the placeholders.
 
 on:
   push:
@@ -18,13 +22,23 @@ on:
 jobs:
   deploy:
     runs-on: ubuntu-latest
+    env:
+      # Pushes to main go to staging. Production is a manual run of this workflow.
+      TARGET_ENV: ${{ github.event.inputs.environment || 'staging' }}
     steps:
       - uses: actions/checkout@v4
 
       - name: Detect worker
         id: worker
         run: |
-          if [ -f apps/worker/wrangler.toml ]; then echo "present=true" >> "$GITHUB_OUTPUT"; else echo "present=false" >> "$GITHUB_OUTPUT"; fi
+          if [ ! -f apps/worker/wrangler.toml ]; then
+            echo "present=false" >> "$GITHUB_OUTPUT"
+          elif grep -q 'REPLACE_WITH_' apps/worker/wrangler.toml; then
+            echo "::notice title=Deploy skipped::apps/worker/wrangler.toml still contains REPLACE_WITH_ placeholders. Replace them with real resource ids to enable deploys."
+            echo "present=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "present=true" >> "$GITHUB_OUTPUT"
+          fi
 
       - uses: actions/setup-node@v4
         if: steps.worker.outputs.present == 'true'
@@ -40,6 +54,28 @@ jobs:
         if: steps.worker.outputs.present == 'true'
         run: npm run build --if-present
 
+      - name: Apply D1 migrations
+        if: steps.worker.outputs.present == 'true'
+        uses: cloudflare/wrangler-action@v3
+        with:
+          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          workingDirectory: apps/worker
+          command: d1 migrations apply DB --remote --env ${{ env.TARGET_ENV }}
+
+      - name: Render fill-only seed
+        if: steps.worker.outputs.present == 'true'
+        run: npm run seed:sql -- --out "$GITHUB_WORKSPACE/seed.sql"
+
+      - name: Apply seed (inserts missing rows only; never overwrites admin edits)
+        if: steps.worker.outputs.present == 'true'
+        uses: cloudflare/wrangler-action@v3
+        with:
+          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          workingDirectory: apps/worker
+          command: d1 execute DB --remote --env ${{ env.TARGET_ENV }} --file ../../seed.sql
+
       - name: Deploy
         if: steps.worker.outputs.present == 'true'
         uses: cloudflare/wrangler-action@v3
@@ -47,5 +83,4 @@ jobs:
           apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           workingDirectory: apps/worker
-          # Pushes to main go to staging. Production is a manual run of this workflow.
-          command: deploy --env ${{ github.event.inputs.environment || 'staging' }}
+          command: deploy --env ${{ env.TARGET_ENV }}
