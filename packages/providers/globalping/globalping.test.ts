@@ -1,7 +1,7 @@
 import { ProbeInfo, ProbeLimits, ProbeResult, RateLimitedError, type CreateMeasurementRequest } from '@routemon/contracts';
 import { PROBE_FIXTURES, listFixtures, loadFixture, type ProviderFixture } from '@routemon/contracts/fixtures';
 import { describe, expect, it } from 'vitest';
-import { GlobalpingProvider, create, measurementBody, mapProbeResult, type FetchLike } from './index';
+import { GlobalpingProvider, ProviderHttpError, ProviderTimeoutError, USER_AGENT, create, measurementBody, mapProbeResult, type FetchLike } from './index';
 
 /** A fetch that answers every call with one canned response and records the requests. */
 function cannedFetch(status: number, body: unknown, headers: Record<string, string> = {}) {
@@ -46,6 +46,8 @@ const fetchCase: Case = async (f) => {
   }
   expect(calls[0]!.url).toBe(`https://api.globalping.io/v1/measurements/${(f.response as { id: string }).id}`);
   expect(new Headers(calls[0]!.init?.headers).get('authorization')).toBe('Bearer test-token');
+  expect(new Headers(calls[0]!.init?.headers).get('user-agent')).toBe(USER_AGENT);
+  expect(calls[0]!.init?.signal).toBeInstanceOf(AbortSignal);
 };
 
 const CASES: Record<string, Case> = {
@@ -137,7 +139,46 @@ describe('request building', () => {
   });
 });
 
+describe('timeouts', () => {
+  /** A fetch that never answers; it rejects only when its signal aborts. */
+  const hanging = (honourSignal: boolean): FetchLike => (_url, init) =>
+    new Promise<Response>((_, reject) => {
+      if (honourSignal) init?.signal?.addEventListener('abort', () => reject(init.signal!.reason));
+    });
+
+  for (const honourSignal of [true, false]) {
+    it(`every call rejects with a typed retryable error within the timeout (fetch ${honourSignal ? 'honours' : 'ignores'} the signal)`, async () => {
+      const p = new GlobalpingProvider({ token: 't', fetch: hanging(honourSignal), timeoutMs: 30 });
+      const started = Date.now();
+      const calls = [p.getLimits(), p.listProbes(), p.fetchResult('x'), p.createMeasurement(REQUEST)];
+      for (const c of calls) {
+        const err = await c.catch((e: unknown) => e);
+        expect(err).toBeInstanceOf(ProviderTimeoutError);
+        expect((err as ProviderTimeoutError).retryable).toBe(true);
+      }
+      expect(Date.now() - started).toBeLessThan(2_000);
+    });
+  }
+
+  it('aborts the underlying request', async () => {
+    let signal: AbortSignal | undefined;
+    const fn: FetchLike = (_url, init) => {
+      signal = init?.signal ?? undefined;
+      return new Promise<Response>(() => {});
+    };
+    await new GlobalpingProvider({ token: 't', fetch: fn, timeoutMs: 10 }).getLimits().catch(() => null);
+    expect(signal?.aborted).toBe(true);
+  });
+});
+
 describe('error handling', () => {
+  it('an accepted create with no id carries the 2xx status', async () => {
+    const { fn } = cannedFetch(202, { probesCount: 1 });
+    const err = await new GlobalpingProvider({ token: 't', fetch: fn }).createMeasurement(REQUEST).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(ProviderHttpError);
+    expect((err as ProviderHttpError).status).toBe(202);
+  });
+
   it('reports a missing measurement as failed rather than throwing', async () => {
     const { fn } = cannedFetch(404, { error: { type: 'not_found', message: 'Couldn\'t find the requested measurement.' } });
     const got = await new GlobalpingProvider({ token: 't', fetch: fn }).fetchResult('gone');

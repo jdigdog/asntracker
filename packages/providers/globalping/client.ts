@@ -19,10 +19,15 @@ export interface GlobalpingOptions {
   now?: () => Date;
   /** Packets per hop (MTR) or in total (ping). */
   packets?: number;
+  /** Per-request timeout, covering the response body too. */
+  timeoutMs?: number;
 }
 
 export const DEFAULT_BASE_URL = 'https://api.globalping.io/v1';
 export const DEFAULT_PACKETS = 3;
+export const DEFAULT_TIMEOUT_MS = 15_000;
+/** Generic client identification; carries no account or personal details. */
+export const USER_AGENT = 'routemon-collector/1.0';
 
 /** Thrown for HTTP errors other than rate limiting. */
 export class ProviderHttpError extends Error {
@@ -33,6 +38,19 @@ export class ProviderHttpError extends Error {
   ) {
     super(message);
     this.name = 'ProviderHttpError';
+  }
+}
+
+/**
+ * Thrown when a request does not complete within the timeout. Retryable for reads. For a create
+ * the outcome is unknown: the provider may have accepted the measurement.
+ */
+export class ProviderTimeoutError extends Error {
+  readonly retryable = true;
+  readonly timeout = true;
+  constructor(message: string) {
+    super(message);
+    this.name = 'ProviderTimeoutError';
   }
 }
 
@@ -87,6 +105,7 @@ export class GlobalpingProvider implements ProbeProvider {
   private readonly baseUrl: string;
   private readonly now: () => Date;
   private readonly packets: number;
+  private readonly timeoutMs: number;
 
   constructor(private readonly options: GlobalpingOptions) {
     // Call fetch through a wrapper: an unbound global fetch throws in workerd.
@@ -94,17 +113,49 @@ export class GlobalpingProvider implements ProbeProvider {
     this.baseUrl = (options.baseUrl ?? DEFAULT_BASE_URL).replace(/\/$/, '');
     this.now = options.now ?? (() => new Date());
     this.packets = options.packets ?? DEFAULT_PACKETS;
+    this.timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+  }
+
+  /**
+   * Runs one HTTP exchange under the timeout. The signal aborts the fetch; the race also covers
+   * a fetch implementation that ignores the signal.
+   */
+  private async withTimeout<T>(what: string, run: (signal: AbortSignal) => Promise<T>): Promise<T> {
+    const controller = new AbortController();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const timedOut = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => {
+        const err = new ProviderTimeoutError(`${what}: no response within ${this.timeoutMs} ms`);
+        controller.abort(err);
+        reject(err);
+      }, this.timeoutMs);
+    });
+    try {
+      return await Promise.race([run(controller.signal), timedOut]);
+    } catch (e) {
+      if (controller.signal.aborted) throw controller.signal.reason instanceof ProviderTimeoutError ? controller.signal.reason : e;
+      throw e;
+    } finally {
+      clearTimeout(timer);
+    }
   }
 
   private async request(method: 'GET' | 'POST', path: string, body?: unknown): Promise<{ res: Response; body: unknown }> {
-    const headers: Record<string, string> = { accept: 'application/json', authorization: `Bearer ${this.options.token}` };
+    const headers: Record<string, string> = {
+      accept: 'application/json',
+      authorization: `Bearer ${this.options.token}`,
+      'user-agent': USER_AGENT,
+    };
     if (body !== undefined) headers['content-type'] = 'application/json';
-    const res = await this.fetchFn(`${this.baseUrl}${path}`, {
-      method,
-      headers,
-      ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
+    const { res, parsed } = await this.withTimeout(`${method} ${path}`, async (signal) => {
+      const res = await this.fetchFn(`${this.baseUrl}${path}`, {
+        method,
+        headers,
+        signal,
+        ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
+      });
+      return { res, parsed: await readBody(res) };
     });
-    const parsed = await readBody(res);
     if (res.status === 429) {
       const after = retryAfterSeconds(res);
       throw new RateLimitedError(errorMessage(parsed, 'rate limited'), after === null ? null : isoSeconds(this.now().getTime() + after * 1000));
@@ -125,9 +176,10 @@ export class GlobalpingProvider implements ProbeProvider {
 
   async createMeasurement(request: CreateMeasurementRequest): Promise<{ providerRef: string; raw: unknown }> {
     if (request.probes.length === 0) throw new Error('createMeasurement: no probes selected');
-    const { body } = await this.request('POST', '/measurements', measurementBody(request, this.packets));
+    const { res, body } = await this.request('POST', '/measurements', measurementBody(request, this.packets));
     const id = (body as { id?: unknown } | null)?.id;
-    if (typeof id !== 'string' || id === '') throw new ProviderHttpError('POST /measurements: response has no id', 202, body);
+    // Accepted (2xx) but unusable: the status tells the caller the provider may be running it.
+    if (typeof id !== 'string' || id === '') throw new ProviderHttpError('POST /measurements: response has no id', res.status, body);
     return { providerRef: id, raw: body };
   }
 

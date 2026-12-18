@@ -1,7 +1,18 @@
 import type { ProbeProvider } from '@routemon/contracts';
 import { GlobalpingProvider } from './client';
 
-export { GlobalpingProvider, ProviderHttpError, measurementBody, DEFAULT_BASE_URL, DEFAULT_PACKETS, type GlobalpingOptions, type FetchLike } from './client';
+export {
+  GlobalpingProvider,
+  ProviderHttpError,
+  ProviderTimeoutError,
+  measurementBody,
+  DEFAULT_BASE_URL,
+  DEFAULT_PACKETS,
+  DEFAULT_TIMEOUT_MS,
+  USER_AGENT,
+  type GlobalpingOptions,
+  type FetchLike,
+} from './client';
 export { mapHop, mapLimits, mapMeasurement, mapProbe, mapProbeResult } from './map';
 
 /** Worker secret holding the API token. */
