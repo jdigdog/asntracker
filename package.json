@@ -1,0 +1,30 @@
+{
+  "name": "routemon",
+  "private": true,
+  "type": "module",
+  "description": "Route monitor for ASN migration campaigns: BGP control plane and probe data plane on Cloudflare Workers.",
+  "workspaces": [
+    "packages/contracts",
+    "packages/storage",
+    "packages/providers",
+    "apps/worker",
+    "apps/ui"
+  ],
+  "engines": {
+    "node": ">=22.13"
+  },
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json && npm run typecheck --workspaces --if-present",
+    "test": "vitest run",
+    "build": "npm run build --workspaces --if-present",
+    "openapi:build": "npm run openapi:build -w @routemon/contracts",
+    "fixtures:scenario": "npm run fixtures:scenario -w @routemon/contracts",
+    "seed:sql": "npm run seed:sql -w @routemon/storage --"
+  },
+  "devDependencies": {
+    "@types/node": "^22.20.8",
+    "tsx": "^4.23.16",
+    "typescript": "5.9.3",
+    "vitest": "~4.1.12"
+  }
+}
