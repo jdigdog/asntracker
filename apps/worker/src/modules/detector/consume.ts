@@ -37,7 +37,7 @@ export async function handleSampleIngested(message: SampleIngested, ctx: ModuleC
   const evaluable = target.state === 'active' && sample.status === 'ok';
   if (!evaluable && (!enricher || sample.pathId === null)) return;
 
-  const previous = await ctx.repos.samples.previousForPair(sample.sourceId, sample.targetId, sample.measuredAt);
+  const previous = evaluable ? await ctx.repos.samples.previousForPair(sample.sourceId, sample.targetId, sample.measuredAt) : null;
   const pathIds = [sample.pathId, previous?.pathId ?? null].filter((x): x is number => x !== null);
   const paths = pathIds.length > 0 ? await ctx.repos.paths.getMany(pathIds) : [];
   let path: Path | null = paths.find((p) => p.id === sample.pathId) ?? null;
