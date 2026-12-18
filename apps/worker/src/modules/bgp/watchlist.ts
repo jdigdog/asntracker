@@ -16,19 +16,27 @@ import { chooseRegion } from './regions';
  * prefixes that are no longer announced are deactivated, never deleted.
  */
 
-/** Upper bound on discovered prefixes kept per published range (bounds rows and poll calls). */
-export const MAX_DISCOVERED_PER_RANGE = 256;
+/**
+ * Upper bound on discovered prefixes kept per published range: every /24 of a /18. Bounds rows,
+ * poll calls and the D1 queries of one refresh (two per prefix).
+ */
+export const MAX_DISCOVERED_PER_RANGE = 64;
+/** Ranges refreshed per tick, oldest first; the rest follow on later baseline ticks. */
+export const MAX_REFRESH_RANGES_PER_TICK = 2;
 
 const HOUR = 3_600_000;
 
-/** Published ranges whose row is missing or older than the refresh period. */
+/** Published ranges whose row is missing or older than the refresh period, missing first, then oldest first. */
 export function staleRanges(campaign: Pick<Campaign, 'publishedRanges'>, watched: readonly WatchedPrefix[], now: Date, settings: Pick<Settings, 'bgp.watchlist.refresh_hours'>): string[] {
   const byPrefix = new Map(watched.map((w) => [w.prefix, w]));
   const cutoff = now.getTime() - settings['bgp.watchlist.refresh_hours'] * HOUR;
-  return [...new Set(campaign.publishedRanges.map((r) => r.prefix))].filter((range) => {
+  const age = (range: string) => {
     const row = byPrefix.get(range);
-    return !row || row.origin !== 'published' || Date.parse(row.lastSeenAt) <= cutoff;
-  });
+    return !row || row.origin !== 'published' ? -Infinity : Date.parse(row.lastSeenAt);
+  };
+  return [...new Set(campaign.publishedRanges.map((r) => r.prefix))]
+    .filter((range) => age(range) <= cutoff)
+    .sort((a, b) => age(a) - age(b) || 0); // stable: ties keep the campaign's order
 }
 
 /** Target addresses per region: literal IP hosts plus addresses the probes resolved recently. */
@@ -99,7 +107,7 @@ export async function refreshWatchList(
     // More-specifics only; a nested published range is watched under its own row.
     const discovered = announced.filter((p) => p !== range && within(p, range) && !published.has(p)).slice(0, MAX_DISCOVERED_PER_RANGE);
     if (announced.length > discovered.length + 1) {
-      ctx.log.debug('bgp: watch-list entries skipped', { range, announced: announced.length, kept: discovered.length });
+      ctx.log.warn('bgp: watch-list entries skipped', { range, announced: announced.length, kept: discovered.length });
     }
     for (const prefix of [range, ...discovered]) {
       const prev = byPrefix.get(prefix);

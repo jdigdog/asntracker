@@ -7,7 +7,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { armListeners, module } from './index';
 import { MAX_POLLS_PER_TICK, nextBackoff, parseRateLimit, pollTick } from './poller';
 import { FakePollProvider, rateLimited } from './testing';
-import { MAX_DISCOVERED_PER_RANGE } from './watchlist';
+import { MAX_DISCOVERED_PER_RANGE, MAX_REFRESH_RANGES_PER_TICK } from './watchlist';
 
 const SEED = JSON.parse(readFileSync(new URL('../../../../../seed/campaign-1.json', import.meta.url), 'utf8')) as unknown;
 const CAMPAIGN = 'genesys-asn-2027';
@@ -25,6 +25,8 @@ interface Harness {
   queries: { n: number };
   ctx: ReturnType<typeof createTestContext>;
   tick(at: string): Promise<Awaited<ReturnType<typeof pollTick>>>;
+  /** First three baseline ticks: every published range refreshed (two per tick). */
+  bootstrap(): Promise<void>;
 }
 
 async function harness(start = '2026-12-18T00:00:00Z'): Promise<Harness> {
@@ -51,7 +53,7 @@ async function harness(start = '2026-12-18T00:00:00Z'): Promise<Harness> {
     raw: new FakeRawStore(),
     log: captureLogger(),
   });
-  return {
+  const harness: Harness = {
     repos,
     provider,
     clock,
@@ -62,7 +64,11 @@ async function harness(start = '2026-12-18T00:00:00Z'): Promise<Harness> {
       clock.set(at);
       return pollTick(ctx, new Date(at));
     },
+    async bootstrap() {
+      for (const at of ['2026-12-18T00:00:00Z', '2026-12-18T00:15:00Z', '2026-12-18T00:30:00Z']) await harness.tick(at);
+    },
   };
+  return harness;
 }
 
 let h: Harness;
@@ -73,6 +79,11 @@ beforeEach(async () => {
 describe('watch list', () => {
   it('starts from the published ranges and stores announced more-specifics', async () => {
     await h.tick('2026-12-18T00:00:00Z');
+    expect(h.provider.withinCalls).toEqual([RANGE, '169.150.104.0/21']);
+    await h.tick('2026-12-18T00:01:00Z');
+    expect(h.provider.withinCalls).toHaveLength(MAX_REFRESH_RANGES_PER_TICK);
+    await h.tick('2026-12-18T00:15:00Z');
+    await h.tick('2026-12-18T00:30:00Z');
     expect(h.provider.withinCalls).toHaveLength(PUBLISHED);
     const watched = await h.repos.watchedPrefixes.list(CAMPAIGN);
     expect(watched).toHaveLength(PUBLISHED + WITHIN.length - 1);
@@ -82,12 +93,12 @@ describe('watch list', () => {
   });
 
   it('refreshes daily and deactivates prefixes no longer announced', async () => {
-    await h.tick('2026-12-18T00:00:00Z');
+    await h.bootstrap();
     h.provider.within.set(RANGE, WITHIN.filter((p) => p !== '52.129.97.0/24'));
     await h.tick('2026-12-18T23:45:00Z');
     expect(h.provider.withinCalls).toHaveLength(PUBLISHED);
     await h.tick('2026-12-19T00:00:00Z');
-    expect(h.provider.withinCalls).toHaveLength(PUBLISHED * 2);
+    expect(h.provider.withinCalls.slice(PUBLISHED)).toEqual([RANGE, '169.150.104.0/21']);
     const gone = (await h.repos.watchedPrefixes.list(CAMPAIGN)).find((w) => w.prefix === '52.129.97.0/24')!;
     expect(gone.active).toBe(false);
     h.provider.routeCalls.length = 0;
@@ -96,7 +107,7 @@ describe('watch list', () => {
   });
 
   it('a failed lookup keeps the rows and is retried on a later baseline tick', async () => {
-    await h.tick('2026-12-18T00:00:00Z');
+    await h.bootstrap();
     h.provider.withinErrors = [new Error('HTTP 500')];
     await h.tick('2026-12-19T00:00:00Z');
     const rows = await h.repos.watchedPrefixes.list(CAMPAIGN);
@@ -105,7 +116,8 @@ describe('watch list', () => {
     await h.tick('2026-12-19T00:01:00Z');
     expect(h.provider.withinCalls.length).toBe(before);
     await h.tick('2026-12-19T00:15:00Z');
-    expect(h.provider.withinCalls.length).toBe(before + 1);
+    // The failed range is the oldest now, so it goes first.
+    expect(h.provider.withinCalls.slice(before)).toEqual([RANGE, '167.234.48.0/20']);
   });
 
   it('caps discovered prefixes per range', async () => {
@@ -153,7 +165,7 @@ describe('region mapping', () => {
 
   it('maps a prefix to the region of a target address inside it; two regions leave it unassigned', async () => {
     await addTarget(h.repos, 't-ip-1', SEOUL, '52.129.97.10');
-    await h.tick('2026-12-18T00:00:00Z');
+    await h.bootstrap();
     let rows = await h.repos.watchedPrefixes.list(CAMPAIGN);
     expect(rows.find((w) => w.prefix === '52.129.97.0/24')!.regionId).toBe(SEOUL);
     expect(rows.find((w) => w.prefix === RANGE)!.regionId).toBe(SEOUL);
@@ -197,7 +209,7 @@ describe('poller', () => {
     // that stays in baseline throughout, so the mapping survives watch-list refreshes.
     const all = [...WITHIN, '169.150.104.0/21', '167.234.48.0/20', '136.245.64.0/18', '164.152.64.0/22', '158.94.160.0/22'];
     for (const p of all) h.provider.overrides.set(p, { campaignAsnPresent: true, campaignAsnsSeen: [p === regionPrefix ? 402871 : 402875] });
-    await h.tick('2026-12-18T00:00:00Z');
+    await h.bootstrap();
     const rows = await h.repos.watchedPrefixes.list(CAMPAIGN);
     expect(rows.map((w) => w.regionId === SEOUL)).toEqual(rows.map((w) => w.prefix === regionPrefix));
     expect(rows.filter((w) => w.regionId === SYDNEY)).toHaveLength(rows.length - 1);
@@ -208,8 +220,8 @@ describe('poller', () => {
       return [...h.provider.routeCalls];
     };
     // Baseline: only on quarter hours.
-    expect(await callsAt('2026-12-18T00:01:00Z')).toEqual([]);
-    expect((await callsAt('2026-12-18T00:15:00Z')).length).toBe(PUBLISHED + WITHIN.length - 1);
+    expect(await callsAt('2026-12-18T00:31:00Z')).toEqual([]);
+    expect((await callsAt('2026-12-18T00:45:00Z')).length).toBe(PUBLISHED + WITHIN.length - 1);
     // Window watch (Seoul 17:00-19:00, margin 60 min): every minute for Seoul only.
     expect(await callsAt('2027-01-09T16:01:00Z')).toEqual([regionPrefix]);
     expect(await callsAt('2027-01-09T20:00:00Z')).toContain(regionPrefix);
@@ -284,21 +296,20 @@ describe('poller', () => {
   });
 
   it('D1 queries per invocation stay bounded', async () => {
-    h.queries.n = 0;
-    await h.tick('2026-12-18T00:00:00Z');
-    const firstWithRefresh = h.queries.n;
-    h.queries.n = 0;
-    await h.tick('2026-12-18T00:01:00Z');
-    const idle = h.queries.n;
-    h.queries.n = 0;
-    await h.tick('2026-12-18T00:15:00Z');
-    const baseline = h.queries.n;
+    await h.bootstrap();
     const prefixes = PUBLISHED + WITHIN.length - 1;
-    expect(idle).toBeLessThanOrEqual(3);
-    // settings, campaigns, regions, open gap, watched list + latest and insert per prefix
-    expect(baseline).toBeLessThanOrEqual(5 + 2 * prefixes);
-    // + targets, samples, and per refreshed prefix latest + upsert, per range deactivate, re-list
-    expect(firstWithRefresh).toBeLessThanOrEqual(5 + 2 * prefixes + 3 + 2 * prefixes + PUBLISHED);
+    const count = async (at: string) => {
+      h.queries.n = 0;
+      await h.tick(at);
+      return h.queries.n;
+    };
+    // Settings are cached by this test's reader; in the worker each invocation reads them once (+1).
+    expect(await count('2026-12-18T00:31:00Z')).toBeLessThanOrEqual(2); // campaigns, regions
+    // + open gap, watched list, and per prefix: latest + insert
+    expect(await count('2026-12-18T00:45:00Z')).toBeLessThanOrEqual(4 + 2 * prefixes);
+    // + targets, samples, re-list, and per refreshed range: latest + upsert per prefix, deactivate
+    const refreshed = WITHIN.length + 1;
+    expect(await count('2026-12-19T00:00:00Z')).toBeLessThanOrEqual(4 + 2 * prefixes + 3 + 2 * refreshed + MAX_REFRESH_RANGES_PER_TICK);
   });
 });
 

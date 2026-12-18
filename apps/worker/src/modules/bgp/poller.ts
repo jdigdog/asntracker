@@ -14,7 +14,7 @@ import {
 } from '@routemon/contracts';
 import { minuteFloor, stateMessageId, storageSafe } from './ids';
 import { regionByAsn } from './regions';
-import { refreshWatchList, staleRanges } from './watchlist';
+import { MAX_REFRESH_RANGES_PER_TICK, refreshWatchList, staleRanges } from './watchlist';
 
 /**
  * Route poller, run from the minute cron. Each watched prefix is polled at the cadence of its
@@ -133,7 +133,7 @@ export async function pollCampaign(ctx: ModuleContext, campaign: Campaign, tick:
   let watched: WatchedPrefix[] = await ctx.repos.watchedPrefixes.list(campaign.id);
   // Refresh only on baseline-cadence ticks, so a failing lookup is retried a few times an hour
   // at most, never every minute during a window.
-  const stale = isDue(tick, pollPeriod('baseline', settings)) ? staleRanges(campaign, watched, tick, settings) : [];
+  const stale = isDue(tick, pollPeriod('baseline', settings)) ? staleRanges(campaign, watched, tick, settings).slice(0, MAX_REFRESH_RANGES_PER_TICK) : [];
   let rateLimitedAt: string | null = null;
   if (stale.length > 0) {
     const r = await refreshWatchList(ctx, campaign, regions, watched, stale, tick, settings);

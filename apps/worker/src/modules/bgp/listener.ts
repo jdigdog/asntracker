@@ -106,6 +106,8 @@ interface Session {
   stopping: boolean;
   attempts: number;
   reconnectTimer: unknown;
+  /** When the pending reconnect should have run (epoch ms). */
+  reconnectDueAt: number;
   flushTimer: unknown;
   buffer: BgpUpdateInput[];
   recent: Set<string>;
@@ -193,20 +195,27 @@ export function createStreamListener(options: ListenerOptions = {}): StreamListe
       void openGap(s, dropped[0]!.observedAt, `buffer overflow: ${dropped.length} updates dropped`);
     }
     if (s.buffer.length >= o.maxBatch) void flush(s);
-    else if (s.buffer.length > 0 && s.flushTimer === null) {
-      s.flushTimer = timers.setTimeout(() => {
-        s.flushTimer = null;
-        void flush(s);
-      }, o.flushDelayMs);
-    }
+    else if (s.buffer.length > 0) scheduleFlush(s, o.flushDelayMs);
   }
 
-  function flush(s: Session): Promise<void> {
-    s.flushChain = s.flushChain.then(() => writeBuffered(s)).catch((e) => s.ctx.log.error('bgp: stream flush failed', { error: String(e) }));
+  function scheduleFlush(s: Session, delayMs: number): void {
+    if (s.flushTimer !== null || s.stopping) return;
+    s.flushTimer = timers.setTimeout(() => {
+      s.flushTimer = null;
+      void flush(s);
+    }, delayMs);
+  }
+
+  /**
+   * Writes one batch (or, when stopping, everything). A backlog continues on the next timer, so
+   * one event never issues more than one batch of D1 statements.
+   */
+  function flush(s: Session, maxBatches = 1): Promise<void> {
+    s.flushChain = s.flushChain.then(() => writeBuffered(s, maxBatches)).catch((e) => s.ctx.log.error('bgp: stream flush failed', { error: String(e) }));
     return s.flushChain;
   }
 
-  async function writeBuffered(s: Session): Promise<void> {
+  async function writeBuffered(s: Session, maxBatches: number): Promise<void> {
     if (s.flushTimer !== null) {
       timers.clearTimeout(s.flushTimer);
       s.flushTimer = null;
@@ -217,7 +226,7 @@ export function createStreamListener(options: ListenerOptions = {}): StreamListe
       s.unsent.shift();
     }
     let wrote = false;
-    while (s.buffer.length > 0) {
+    for (let n = 0; n < maxBatches && s.buffer.length > 0; n++) {
       const batch = s.buffer.slice(0, o.maxBatch);
       let ids: number[];
       try {
@@ -225,12 +234,7 @@ export function createStreamListener(options: ListenerOptions = {}): StreamListe
       } catch (e) {
         // Keep the rows; the next flush (timer or alarm) retries.
         s.ctx.log.error('bgp: storing stream updates failed', { rows: batch.length, error: String(e) });
-        if (s.flushTimer === null && !s.stopping) {
-          s.flushTimer = timers.setTimeout(() => {
-            s.flushTimer = null;
-            void flush(s);
-          }, o.flushDelayMs);
-        }
+        scheduleFlush(s, o.flushDelayMs);
         break;
       }
       s.buffer.splice(0, batch.length);
@@ -254,6 +258,7 @@ export function createStreamListener(options: ListenerOptions = {}): StreamListe
         s.ctx.log.error('bgp: bgp.ingested send failed; will retry', { error: String(e) });
       }
     }
+    if (s.buffer.length > 0) scheduleFlush(s, 0);
     if (wrote) await s.state.storage.put(KEY_ACTIVITY, now);
   }
 
@@ -276,6 +281,7 @@ export function createStreamListener(options: ListenerOptions = {}): StreamListe
     if (s.stopping || s.reconnectTimer !== null) return;
     const delay = Math.min(o.backoffMaxMs, o.backoffBaseMs * 2 ** s.attempts);
     s.attempts += 1;
+    s.reconnectDueAt = s.ctx.clock.now().getTime() + delay;
     s.reconnectTimer = timers.setTimeout(() => {
       s.reconnectTimer = null;
       void connect(s);
@@ -326,6 +332,7 @@ export function createStreamListener(options: ListenerOptions = {}): StreamListe
       stopping: false,
       attempts: 0,
       reconnectTimer: null,
+      reconnectDueAt: 0,
       flushTimer: null,
       buffer: [],
       recent: new Set(),
@@ -352,7 +359,7 @@ export function createStreamListener(options: ListenerOptions = {}): StreamListe
     const sub = s.subscription;
     s.subscription = null;
     if (sub) await sub.close();
-    await flush(s);
+    await flush(s, Number.POSITIVE_INFINITY);
     // The window is over; an outage that lasted until now ends here.
     await closeGap(s, at);
     await state.storage.put(KEY_RUNNING, false);
@@ -373,7 +380,14 @@ export function createStreamListener(options: ListenerOptions = {}): StreamListe
       } else {
         if (s) s.ctx = ctx;
         else s = await startSession(state, ctx, campaignId, regions);
-        if (s && !s.subscription && !s.connecting && s.reconnectTimer === null) await connect(s);
+        if (s && !s.subscription && !s.connecting) {
+          // The watchdog takes over a reconnect that is overdue (its timer did not fire).
+          if (s.reconnectTimer !== null && now.getTime() > s.reconnectDueAt + o.watchdogMs) {
+            timers.clearTimeout(s.reconnectTimer);
+            s.reconnectTimer = null;
+          }
+          if (s.reconnectTimer === null) await connect(s);
+        }
         if (s) await flush(s);
       }
       await state.storage.setAlarm(now.getTime() + o.watchdogMs);
