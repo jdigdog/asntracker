@@ -1,0 +1,28 @@
+{
+  "synthetic": true,
+  "description": "Response to POST /v1/measurements (HTTP 202).",
+  "documentedShape": "https://globalping.io/docs/api.globalping.io#post-/v1/measurements",
+  "context": {
+    "target": "netdiag.apne2.pure.cloud",
+    "excludedSourceAsns": [
+      16509,
+      14618
+    ],
+    "campaignAsns": [
+      402871
+    ]
+  },
+  "response": {
+    "status": 202,
+    "headers": {
+      "location": "https://api.globalping.io/v1/measurements/gp-clean-0001"
+    },
+    "body": {
+      "id": "gp-clean-0001",
+      "probesCount": 1
+    }
+  },
+  "expected": {
+    "providerRef": "gp-clean-0001"
+  }
+}

@@ -1,0 +1,36 @@
+{
+  "synthetic": true,
+  "description": "GET /v1/limits for an authenticated user.",
+  "documentedShape": "https://globalping.io/docs/api.globalping.io#get-/v1/limits",
+  "context": {
+    "target": "netdiag.apne2.pure.cloud",
+    "excludedSourceAsns": [
+      16509,
+      14618
+    ],
+    "campaignAsns": [
+      402871
+    ],
+    "now": "2027-01-09T17:00:00Z"
+  },
+  "response": {
+    "rateLimit": {
+      "measurements": {
+        "create": {
+          "type": "user",
+          "limit": 500,
+          "remaining": 420,
+          "reset": 1800
+        }
+      }
+    },
+    "credits": {
+      "remaining": 1200
+    }
+  },
+  "expected": {
+    "remaining": 420,
+    "limitPerHour": 500,
+    "resetAt": "2027-01-09T17:30:00Z"
+  }
+}

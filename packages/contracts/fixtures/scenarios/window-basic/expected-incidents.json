@@ -1,0 +1,128 @@
+{
+ "synthetic": true,
+ "description": "Incidents and their closing summaries (the narrator input). incidentId and anchorEventId are placeholders; compare every other field. anchorType names the event type the incident must be anchored on.",
+ "incidents": [
+  {
+   "anchorType": "ORIGIN_CHANGE",
+   "summary": {
+    "incidentId": "expected-1",
+    "campaignId": "scenario-window-basic",
+    "region": {
+     "id": "scenario-window-basic:zz-test-1",
+     "name": "Region A",
+     "asn": 64500
+    },
+    "window": {
+     "start": "2027-01-09T17:00:00Z",
+     "end": "2027-01-09T19:00:00Z"
+    },
+    "openedAt": "2027-01-09T17:03:00Z",
+    "closedAt": "2027-01-09T17:16:30Z",
+    "durationMinutes": 13.5,
+    "anchorEventId": "expected-1-anchor",
+    "prefixes": [
+     "192.0.2.0/24"
+    ],
+    "originsBefore": [
+     64496
+    ],
+    "originsAfter": [
+     64500
+    ],
+    "campaignAsnFirstSeenAt": "2027-01-09T17:03:00Z",
+    "visibility": {
+     "peerShareBefore": 0,
+     "peerShareAfter": 1
+    },
+    "sourcesAffected": [
+     {
+      "sourceId": "scenario-window-basic:src:metro-a",
+      "metro": "Metro A",
+      "eventTypes": [
+       "AS_PATH_SHIFT",
+       "LOSS"
+      ],
+      "peakLossPct": 33.3,
+      "durationMinutes": 4
+     },
+     {
+      "sourceId": "scenario-window-basic:src:metro-b",
+      "metro": "Metro B",
+      "eventTypes": [
+       "AS_PATH_SHIFT"
+      ],
+      "peakLossPct": 0,
+      "durationMinutes": 0
+     },
+     {
+      "sourceId": "scenario-window-basic:src:metro-c",
+      "metro": "Metro C",
+      "eventTypes": [
+       "AS_PATH_SHIFT"
+      ],
+      "peakLossPct": 0,
+      "durationMinutes": 0
+     }
+    ],
+    "peakLossPct": 33.3,
+    "eventCounts": {
+     "ORIGIN_CHANGE": 1,
+     "MOAS": 1,
+     "AS_PATH_SHIFT": 4,
+     "LOSS": 1
+    },
+    "impactObserved": true
+   }
+  },
+  {
+   "anchorType": "UNREACHABLE",
+   "summary": {
+    "incidentId": "expected-2",
+    "campaignId": "scenario-window-basic",
+    "region": {
+     "id": "scenario-window-basic:zz-test-1",
+     "name": "Region A",
+     "asn": 64500
+    },
+    "window": {
+     "start": "2027-01-09T17:00:00Z",
+     "end": "2027-01-09T19:00:00Z"
+    },
+    "openedAt": "2027-01-09T17:40:30Z",
+    "closedAt": "2027-01-09T17:50:30Z",
+    "durationMinutes": 10,
+    "anchorEventId": "expected-2-anchor",
+    "prefixes": [
+     "192.0.2.0/24"
+    ],
+    "originsBefore": [
+     64500
+    ],
+    "originsAfter": [
+     64500
+    ],
+    "campaignAsnFirstSeenAt": "2027-01-09T17:03:00Z",
+    "visibility": {
+     "peerShareBefore": 1,
+     "peerShareAfter": 1
+    },
+    "sourcesAffected": [
+     {
+      "sourceId": "scenario-window-basic:src:metro-c",
+      "metro": "Metro C",
+      "eventTypes": [
+       "UNREACHABLE"
+      ],
+      "peakLossPct": 100,
+      "durationMinutes": 2
+     }
+    ],
+    "peakLossPct": 100,
+    "eventCounts": {
+     "UNREACHABLE": 1
+    },
+    "impactObserved": true
+   }
+  }
+ ]
+}

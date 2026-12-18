@@ -1,0 +1,35 @@
+{
+  "synthetic": true,
+  "description": "POST /v1/measurements refused for rate limiting (HTTP 429). The provider throws RateLimitedError with retryAt = now + Retry-After.",
+  "documentedShape": "https://globalping.io/docs/api.globalping.io#post-/v1/measurements",
+  "context": {
+    "target": "netdiag.apne2.pure.cloud",
+    "excludedSourceAsns": [
+      16509,
+      14618
+    ],
+    "campaignAsns": [
+      402871
+    ],
+    "now": "2027-01-09T17:00:00Z"
+  },
+  "response": {
+    "status": 429,
+    "headers": {
+      "retry-after": "120",
+      "x-ratelimit-limit": "500",
+      "x-ratelimit-remaining": "0",
+      "x-ratelimit-reset": "120"
+    },
+    "body": {
+      "error": {
+        "type": "too_many_requests",
+        "message": "Too many requests. Please retry in 120 seconds."
+      }
+    }
+  },
+  "expected": {
+    "error": "RateLimitedError",
+    "retryAfterSeconds": 120
+  }
+}

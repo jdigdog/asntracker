@@ -1,0 +1,110 @@
+{
+ "synthetic": true,
+ "description": "Events the detector must write for the scenario, ordered by occurredAt then type. Compare every field; ids are not compared.",
+ "baselines": [
+  {
+   "sourceId": "scenario-window-basic:src:metro-a",
+   "targetId": "scenario-window-basic:target-a.example.net:tcp:3478",
+   "asHashes": [
+    "7439a0fb1a0007ca1b14c1b93478dd97"
+   ]
+  },
+  {
+   "sourceId": "scenario-window-basic:src:metro-b",
+   "targetId": "scenario-window-basic:target-a.example.net:tcp:3478",
+   "asHashes": [
+    "95b4dc243460612d532246db5f7c40b5",
+    "17298e0a23e4a46d27408f89bfd32233"
+   ]
+  },
+  {
+   "sourceId": "scenario-window-basic:src:metro-c",
+   "targetId": "scenario-window-basic:target-a.example.net:tcp:3478",
+   "asHashes": [
+    "7732ef69d30b033010fc6a5963f3ed89"
+   ]
+  }
+ ],
+ "events": [
+  {
+   "type": "ORIGIN_CHANGE",
+   "severity": "high",
+   "regionId": "scenario-window-basic:zz-test-1",
+   "sourceId": null,
+   "targetId": null,
+   "prefix": "192.0.2.0/24",
+   "occurredAt": "2027-01-09T17:03:00Z",
+   "sampleKey": null
+  },
+  {
+   "type": "MOAS",
+   "severity": "medium",
+   "regionId": "scenario-window-basic:zz-test-1",
+   "sourceId": null,
+   "targetId": null,
+   "prefix": "192.0.2.0/24",
+   "occurredAt": "2027-01-09T17:03:00Z",
+   "sampleKey": null
+  },
+  {
+   "type": "AS_PATH_SHIFT",
+   "severity": "medium",
+   "regionId": "scenario-window-basic:zz-test-1",
+   "sourceId": "scenario-window-basic:src:metro-a",
+   "targetId": "scenario-window-basic:target-a.example.net:tcp:3478",
+   "prefix": null,
+   "occurredAt": "2027-01-09T17:04:30Z",
+   "sampleKey": "A@2027-01-09T17:04:00Z"
+  },
+  {
+   "type": "LOSS",
+   "severity": "medium",
+   "regionId": "scenario-window-basic:zz-test-1",
+   "sourceId": "scenario-window-basic:src:metro-a",
+   "targetId": "scenario-window-basic:target-a.example.net:tcp:3478",
+   "prefix": null,
+   "occurredAt": "2027-01-09T17:04:30Z",
+   "sampleKey": "A@2027-01-09T17:04:00Z"
+  },
+  {
+   "type": "AS_PATH_SHIFT",
+   "severity": "medium",
+   "regionId": "scenario-window-basic:zz-test-1",
+   "sourceId": "scenario-window-basic:src:metro-b",
+   "targetId": "scenario-window-basic:target-a.example.net:tcp:3478",
+   "prefix": null,
+   "occurredAt": "2027-01-09T17:04:30Z",
+   "sampleKey": "B@2027-01-09T17:04:00Z"
+  },
+  {
+   "type": "AS_PATH_SHIFT",
+   "severity": "medium",
+   "regionId": "scenario-window-basic:zz-test-1",
+   "sourceId": "scenario-window-basic:src:metro-c",
+   "targetId": "scenario-window-basic:target-a.example.net:tcp:3478",
+   "prefix": null,
+   "occurredAt": "2027-01-09T17:04:30Z",
+   "sampleKey": "C@2027-01-09T17:04:00Z"
+  },
+  {
+   "type": "AS_PATH_SHIFT",
+   "severity": "medium",
+   "regionId": "scenario-window-basic:zz-test-1",
+   "sourceId": "scenario-window-basic:src:metro-b",
+   "targetId": "scenario-window-basic:target-a.example.net:tcp:3478",
+   "prefix": null,
+   "occurredAt": "2027-01-09T17:06:30Z",
+   "sampleKey": "B@2027-01-09T17:06:00Z"
+  },
+  {
+   "type": "UNREACHABLE",
+   "severity": "high",
+   "regionId": "scenario-window-basic:zz-test-1",
+   "sourceId": "scenario-window-basic:src:metro-c",
+   "targetId": "scenario-window-basic:target-a.example.net:tcp:3478",
+   "prefix": null,
+   "occurredAt": "2027-01-09T17:40:30Z",
+   "sampleKey": "C@2027-01-09T17:40:00Z"
+  }
+ ]
+}

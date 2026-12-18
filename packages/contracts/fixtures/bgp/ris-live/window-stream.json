@@ -1,0 +1,212 @@
+{
+  "synthetic": true,
+  "description": "A short stream as the listener sees it: a withdraw, an announce delivered twice (duplicates must be dropped by messageKey), a pong, a server error, a disconnect marker (fixture-only, not a protocol message) and one more announce after reconnecting. Expect three stored updates from the first part, one gap opened at the disconnect, and one update after it.",
+  "documentedShape": "https://ris-live.ripe.net/manual/",
+  "context": {
+    "campaignAsns": [
+      402871,
+      402874,
+      402873
+    ],
+    "prefixRegions": {
+      "52.129.96.0/24": "genesys-asn-2027:ap-northeast-2",
+      "52.129.97.0/24": "genesys-asn-2027:ap-northeast-2"
+    }
+  },
+  "response": [
+    {
+      "type": "ris_message",
+      "data": {
+        "timestamp": 1799514178.5,
+        "peer": "192.0.2.251",
+        "peer_asn": "1299",
+        "id": "1799514178.5-192.0.2.251-7",
+        "host": "rrc01",
+        "type": "UPDATE",
+        "path": [],
+        "announcements": [],
+        "withdrawals": [
+          "52.129.96.0/24"
+        ]
+      }
+    },
+    {
+      "type": "ris_message",
+      "data": {
+        "timestamp": 1799514180.12,
+        "peer": "192.0.2.250",
+        "peer_asn": "3356",
+        "id": "1799514180.12-192.0.2.250-1",
+        "host": "rrc00",
+        "type": "UPDATE",
+        "path": [
+          3356,
+          16509,
+          402871
+        ],
+        "community": [
+          [
+            3356,
+            100
+          ]
+        ],
+        "origin": "IGP",
+        "announcements": [
+          {
+            "next_hop": "192.0.2.250",
+            "prefixes": [
+              "52.129.96.0/24",
+              "52.129.97.0/24"
+            ]
+          }
+        ],
+        "withdrawals": []
+      }
+    },
+    {
+      "type": "ris_message",
+      "data": {
+        "timestamp": 1799514180.12,
+        "peer": "192.0.2.250",
+        "peer_asn": "3356",
+        "id": "1799514180.12-192.0.2.250-1",
+        "host": "rrc00",
+        "type": "UPDATE",
+        "path": [
+          3356,
+          16509,
+          402871
+        ],
+        "community": [
+          [
+            3356,
+            100
+          ]
+        ],
+        "origin": "IGP",
+        "announcements": [
+          {
+            "next_hop": "192.0.2.250",
+            "prefixes": [
+              "52.129.96.0/24",
+              "52.129.97.0/24"
+            ]
+          }
+        ],
+        "withdrawals": []
+      }
+    },
+    {
+      "type": "pong",
+      "data": null
+    },
+    {
+      "type": "ris_error",
+      "data": {
+        "message": "Server is shutting down"
+      }
+    },
+    {
+      "_marker": "disconnect",
+      "at": "2027-01-09T17:03:05Z"
+    },
+    {
+      "type": "ris_message",
+      "data": {
+        "timestamp": 1799514240.0,
+        "peer": "192.0.2.250",
+        "peer_asn": "3356",
+        "id": "1799514240.0-192.0.2.250-2",
+        "host": "rrc00",
+        "type": "UPDATE",
+        "path": [
+          3356,
+          16509,
+          402871
+        ],
+        "community": [
+          [
+            3356,
+            100
+          ]
+        ],
+        "origin": "IGP",
+        "announcements": [
+          {
+            "next_hop": "192.0.2.250",
+            "prefixes": [
+              "52.129.96.0/24"
+            ]
+          }
+        ],
+        "withdrawals": []
+      }
+    }
+  ],
+  "expected": {
+    "updates": [
+      {
+        "messageKey": "rrc01:1799514178.5-192.0.2.251-7:52.129.96.0/24:withdraw",
+        "observedAt": "2027-01-09T17:02:58.500Z",
+        "collector": "rrc01",
+        "peerAsn": 1299,
+        "peerAddress": "192.0.2.251",
+        "prefix": "52.129.96.0/24",
+        "kind": "withdraw",
+        "asPath": [],
+        "regionId": "genesys-asn-2027:ap-northeast-2"
+      },
+      {
+        "messageKey": "rrc00:1799514180.12-192.0.2.250-1:52.129.96.0/24:announce",
+        "observedAt": "2027-01-09T17:03:00.120Z",
+        "collector": "rrc00",
+        "peerAsn": 3356,
+        "peerAddress": "192.0.2.250",
+        "prefix": "52.129.96.0/24",
+        "kind": "announce",
+        "asPath": [
+          3356,
+          16509,
+          402871
+        ],
+        "regionId": "genesys-asn-2027:ap-northeast-2"
+      },
+      {
+        "messageKey": "rrc00:1799514180.12-192.0.2.250-1:52.129.97.0/24:announce",
+        "observedAt": "2027-01-09T17:03:00.120Z",
+        "collector": "rrc00",
+        "peerAsn": 3356,
+        "peerAddress": "192.0.2.250",
+        "prefix": "52.129.97.0/24",
+        "kind": "announce",
+        "asPath": [
+          3356,
+          16509,
+          402871
+        ],
+        "regionId": "genesys-asn-2027:ap-northeast-2"
+      },
+      {
+        "messageKey": "rrc00:1799514240.0-192.0.2.250-2:52.129.96.0/24:announce",
+        "observedAt": "2027-01-09T17:04:00.000Z",
+        "collector": "rrc00",
+        "peerAsn": 3356,
+        "peerAddress": "192.0.2.250",
+        "prefix": "52.129.96.0/24",
+        "kind": "announce",
+        "asPath": [
+          3356,
+          16509,
+          402871
+        ],
+        "regionId": "genesys-asn-2027:ap-northeast-2"
+      }
+    ],
+    "gaps": [
+      {
+        "startedAt": "2027-01-09T17:03:05Z",
+        "reason": "disconnect"
+      }
+    ]
+  }
+}

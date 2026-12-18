@@ -1,0 +1,47 @@
+{
+  "synthetic": true,
+  "description": "One UPDATE withdrawing a prefix. Withdrawals carry an empty AS_PATH.",
+  "documentedShape": "https://ris-live.ripe.net/manual/",
+  "context": {
+    "campaignAsns": [
+      402871,
+      402874,
+      402873
+    ],
+    "prefixRegions": {
+      "52.129.96.0/24": "genesys-asn-2027:ap-northeast-2",
+      "52.129.97.0/24": "genesys-asn-2027:ap-northeast-2"
+    }
+  },
+  "response": {
+    "type": "ris_message",
+    "data": {
+      "timestamp": 1799514178.5,
+      "peer": "192.0.2.251",
+      "peer_asn": "1299",
+      "id": "1799514178.5-192.0.2.251-7",
+      "host": "rrc01",
+      "type": "UPDATE",
+      "path": [],
+      "announcements": [],
+      "withdrawals": [
+        "52.129.96.0/24"
+      ]
+    }
+  },
+  "expected": {
+    "updates": [
+      {
+        "messageKey": "rrc01:1799514178.5-192.0.2.251-7:52.129.96.0/24:withdraw",
+        "observedAt": "2027-01-09T17:02:58.500Z",
+        "collector": "rrc01",
+        "peerAsn": 1299,
+        "peerAddress": "192.0.2.251",
+        "prefix": "52.129.96.0/24",
+        "kind": "withdraw",
+        "asPath": [],
+        "regionId": "genesys-asn-2027:ap-northeast-2"
+      }
+    ]
+  }
+}
