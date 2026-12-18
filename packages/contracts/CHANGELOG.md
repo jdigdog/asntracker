@@ -3,6 +3,17 @@
 Every change to `packages/contracts` is recorded here. Breaking changes bump the major
 version, and queue message schema changes bump `MESSAGE_VERSION`.
 
+## 1.1.0 (Phase 0 review)
+
+Additive; no module changes needed.
+
+- Migration 0002 adds `seed_runs`, a per-campaign marker written when the seed is first
+  applied. While it exists, regions, sources and targets are never seeded again, so rows an
+  admin deleted stay deleted. Settings are still filled (insert missing keys only) on every
+  run: they cannot be deleted through the API, and new default keys must reach existing
+  deployments.
+- `SeedRunRepository` and `Repositories.seedRuns`.
+
 ## 1.0.0 (Phase 0)
 
 Initial contracts.

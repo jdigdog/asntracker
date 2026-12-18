@@ -211,6 +211,19 @@ export interface SettingsReader {
   all(): Promise<Settings>;
 }
 
+export interface SeedRun {
+  campaignId: string;
+  appliedAt: string;
+  mode: 'fill' | 'force';
+}
+
+/** Per-campaign marker recording that the seed has been applied once. */
+export interface SeedRunRepository {
+  get(campaignId: string): Promise<SeedRun | null>;
+  /** Insert only; the first run is kept. */
+  record(run: SeedRun): Promise<void>;
+}
+
 export interface AuditFilter {
   user?: string;
   resource?: string;
@@ -256,5 +269,6 @@ export interface Repositories {
   incidents: IncidentRepository;
   settings: SettingsRepository;
   auditLog: AuditLogRepository;
+  seedRuns: SeedRunRepository;
   resources: ResourceStore;
 }

@@ -6,7 +6,7 @@ import { createTestDb, migrationFiles } from '../src/testing/index';
 
 const REQUIRED_TABLES = [
   'campaigns', 'regions', 'targets', 'sources', 'paths', 'samples', 'bgp_state', 'bgp_updates', 'events', 'incidents', 'settings', 'audit_log',
-  'watched_prefixes', 'coverage_gaps', 'measurements', 'baselines',
+  'watched_prefixes', 'coverage_gaps', 'measurements', 'baselines', 'seed_runs',
 ];
 
 const seed = JSON.parse(readFileSync(join(import.meta.dirname, '../../../seed/campaign-1.json'), 'utf8'));

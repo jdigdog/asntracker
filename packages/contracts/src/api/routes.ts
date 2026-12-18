@@ -108,7 +108,7 @@ export const ROUTES: RouteSpec[] = [
   /* ----- read routes ----- */
   {
     method: 'get', path: '/api/health', operationId: 'getHealth', summary: 'Liveness and versions.', admin: false, params: [],
-    responses: { 200: ok('Healthy.', S.HealthResponse, { status: 'ok', environment: 'staging', contractsVersion: '1.0.0', at: '2027-01-09T17:00:00Z' }) },
+    responses: { 200: ok('Healthy.', S.HealthResponse, { status: 'ok', environment: 'staging', contractsVersion: '1.1.0', at: '2027-01-09T17:00:00Z' }) },
   },
   {
     method: 'get', path: '/api/me', operationId: 'getMe', summary: 'The caller and their role.', admin: false, params: [],
