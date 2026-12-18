@@ -460,9 +460,10 @@ export const MAX_FAILURES_PER_TICK = 5;
 /**
  * Claims every measurement whose fetch is due: pushes its next fetch time out by the fetch
  * delay (a lease, so the next tick does not enqueue it again) and enqueues a fetch message.
- * Measurements out of attempts are marked failed, at most MAX_FAILURES_PER_TICK per tick.
+ * Measurements out of attempts are marked failed, at most MAX_FAILURES_PER_TICK per tick; the
+ * rest of them are pushed out by the same lease so they do not fill the next tick's page.
  *
- * D1 queries, worst case: 1 listDue, 1 lease write per claimed measurement (<= 100), 1 target
+ * D1 queries, worst case: 1 listDue, 1 lease write per claimed or pushed-out row (<= 100), 1 target
  * read per distinct target (<= 100), and per failure 3 + 2 per source + 1 (<= 48 for 22
  * sources, so <= 240 for 5 failures): under 450 per tick.
  */
@@ -478,6 +479,9 @@ export async function sweepDueFetches(ctx: ModuleContext, at: Date): Promise<{ e
   for (const m of due) {
     if (m.attempts >= maxAttempts) {
       if (failed >= MAX_FAILURES_PER_TICK) {
+        // Push it out of the due set for one lease, so rows still to be fetched are not crowded
+        // out of the sweep by rows that only wait to be given up.
+        await ctx.repos.measurements.reschedule(m.id, iso(at.getTime() + lease), null);
         deferredFailures += 1;
         continue;
       }

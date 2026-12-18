@@ -13,7 +13,7 @@ import { PROBE_FIXTURES, loadFixture } from '@routemon/contracts/fixtures';
 import { NO_PROVIDERS, captureLogger, createTestContext, createTestDb, fixedClock, FakeRawStore, type TestDatabase } from '@routemon/contracts/testing';
 import { createRepositories, createSettingsReader, loadSeed } from '@routemon/storage';
 import { beforeEach, describe, expect, it } from 'vitest';
-import { clearProbeCache, MAX_FAILURES_PER_TICK, cachedProbes } from './collect';
+import { clearProbeCache, FETCH_SWEEP_LIMIT, MAX_FAILURES_PER_TICK, cachedProbes, sweepDueFetches } from './collect';
 import { module } from './index';
 import { BUDGET_WARNING_KEY } from './scheduler';
 import { FakeProbeProvider, httpError, okResult, rateLimited, timeoutError } from './testing';
@@ -753,5 +753,57 @@ describe('D1 and provider economy', () => {
     await h.tick();
     expect(h.bus.drain()).toHaveLength(TARGETS);
     expect(h.log.entries.some((e) => e.level === 'error' && e.message.includes('fetch sweep failed'))).toBe(true);
+  });
+});
+
+describe('fetch sweep with more than a page of measurements past the attempt cap', () => {
+  it('rows waiting to be given up do not crowd pending rows out of the sweep', async () => {
+    const h = await harness();
+    const settings = await h.ctx.settings.all();
+    const maxAttempts = settings['collect.max_fetch_attempts'];
+    const target = plan.targets[0]!;
+    const base = {
+      targetId: target.id,
+      sourceIds: [] as string[],
+      mode: 'baseline' as const,
+      reason: 'scheduled' as const,
+      requestId: null,
+      requestedAt: '2026-12-24T03:00:00.000Z',
+      status: 'pending' as const,
+      error: null,
+    };
+    // More past-cap rows than one sweep page, all due before the pending ones.
+    const stale = FETCH_SWEEP_LIMIT + 20;
+    for (let i = 0; i < stale; i++) {
+      await h.ctx.repos.measurements.create({
+        ...base,
+        id: `stale-${String(i).padStart(3, '0')}`,
+        providerRef: `stale-${i}`,
+        attempts: maxAttempts,
+        nextFetchAt: '2026-12-24T04:00:00.000Z',
+      });
+    }
+    const fresh = ['fresh-1', 'fresh-2', 'fresh-3'];
+    for (const id of fresh) {
+      await h.ctx.repos.measurements.create({ ...base, id, providerRef: id, attempts: 0, nextFetchAt: '2026-12-24T04:30:00.000Z' });
+    }
+
+    const first = await sweepDueFetches(h.ctx, new Date('2026-12-24T05:00:00Z'));
+    expect(first.failed).toBe(MAX_FAILURES_PER_TICK);
+    expect(first.enqueued).toBe(0);
+    h.bus.drain();
+
+    // Next tick: the pending rows are claimed although past-cap rows are still waiting.
+    const second = await sweepDueFetches(h.ctx, new Date('2026-12-24T05:01:00Z'));
+    const fetches = (h.bus.drain() as CollectRequested[]).filter((m) => m.stage === 'fetch').map((m) => m.measurementId);
+    expect(fetches.sort()).toEqual(fresh);
+    expect(second.enqueued).toBe(fresh.length);
+    expect(second.failed).toBe(MAX_FAILURES_PER_TICK);
+
+    // The past-cap rows are still all given up in the end.
+    for (let i = 2; i < 2 + Math.ceil(stale / MAX_FAILURES_PER_TICK) + 2; i++) {
+      await sweepDueFetches(h.ctx, new Date(Date.parse('2026-12-24T05:00:00Z') + i * 60_000));
+    }
+    expect(h.count(`SELECT COUNT(*) n FROM measurements WHERE status = 'failed' AND id LIKE 'stale-%'`)).toBe(stale);
   });
 });
