@@ -1,0 +1,4 @@
+# Copy to .dev.vars for `wrangler dev`. Never commit .dev.vars.
+# Production and staging values are Worker secrets: wrangler secret put <NAME> --env <env>
+GLOBALPING_TOKEN=
+RADAR_API_TOKEN=

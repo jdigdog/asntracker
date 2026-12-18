@@ -1,0 +1,20 @@
+{
+  "name": "@routemon/worker",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "The single Worker deployment: cron, queue consumers, JSON API and static assets.",
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json",
+    "dev": "wrangler dev"
+  },
+  "dependencies": {
+    "@routemon/contracts": "*",
+    "@routemon/providers": "*",
+    "@routemon/storage": "*"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^5.20261217.1",
+    "wrangler": "^4.176.0"
+  }
+}

@@ -1,0 +1,214 @@
+# Worker configuration. Lead-owned.
+#
+# Deploys run only from GitHub Actions (.github/workflows/deploy.yml) with --env staging or
+# --env production. Bindings are not inherited by environments, so each environment lists
+# them in full.
+#
+# Placeholders: every value starting with REPLACE_WITH_ must be replaced with the real
+# resource id before the first deploy. These ids are not secrets. deploy.yml skips the
+# deploy with a notice while any placeholder remains.
+#
+# Secrets are never in this file. Set them per environment:
+#   wrangler secret put GLOBALPING_TOKEN --env staging
+#   wrangler secret put RADAR_API_TOKEN  --env staging
+# For local development copy .dev.vars.example to .dev.vars.
+
+name = "routemon"
+main = "src/index.ts"
+compatibility_date = "2026-12-01"
+workers_dev = false
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["BgpStreamListener"]
+
+# ---------------------------------------------------------------- staging
+
+[env.staging]
+name = "routemon-staging"
+workers_dev = true
+
+[env.staging.vars]
+ENVIRONMENT = "staging"
+ACCESS_TEAM_DOMAIN = "REPLACE_WITH_ACCESS_TEAM_DOMAIN"
+ACCESS_AUD = "REPLACE_WITH_STAGING_ACCESS_AUD"
+
+[env.staging.triggers]
+crons = ["* * * * *"]
+
+[[env.staging.d1_databases]]
+binding = "DB"
+database_name = "routemon-staging"
+database_id = "REPLACE_WITH_STAGING_D1_ID"
+migrations_dir = "../../packages/contracts/migrations"
+
+[[env.staging.r2_buckets]]
+binding = "RAW"
+bucket_name = "routemon-raw-staging"
+
+[env.staging.ai]
+binding = "AI"
+
+[env.staging.assets]
+directory = "../ui/dist"
+binding = "ASSETS"
+not_found_handling = "single-page-application"
+run_worker_first = ["/api/*"]
+
+[[env.staging.durable_objects.bindings]]
+name = "BGP_STREAM"
+class_name = "BgpStreamListener"
+
+[[env.staging.queues.producers]]
+binding = "Q_COLLECT_REQUESTED"
+queue = "routemon-collect-requested-staging"
+
+[[env.staging.queues.producers]]
+binding = "Q_SAMPLE_INGESTED"
+queue = "routemon-sample-ingested-staging"
+
+[[env.staging.queues.producers]]
+binding = "Q_BGP_INGESTED"
+queue = "routemon-bgp-ingested-staging"
+
+[[env.staging.queues.producers]]
+binding = "Q_INCIDENT_OPENED"
+queue = "routemon-incident-opened-staging"
+
+[[env.staging.queues.producers]]
+binding = "Q_INCIDENT_CLOSED"
+queue = "routemon-incident-closed-staging"
+
+[[env.staging.queues.producers]]
+binding = "Q_DEAD_LETTER"
+queue = "routemon-dead-letter-staging"
+
+[[env.staging.queues.consumers]]
+queue = "routemon-collect-requested-staging"
+max_batch_size = 10
+max_batch_timeout = 5
+max_retries = 5
+dead_letter_queue = "routemon-dead-letter-staging"
+
+[[env.staging.queues.consumers]]
+queue = "routemon-sample-ingested-staging"
+max_batch_size = 50
+max_batch_timeout = 5
+max_retries = 5
+dead_letter_queue = "routemon-dead-letter-staging"
+
+[[env.staging.queues.consumers]]
+queue = "routemon-bgp-ingested-staging"
+max_batch_size = 50
+max_batch_timeout = 5
+max_retries = 5
+dead_letter_queue = "routemon-dead-letter-staging"
+
+[[env.staging.queues.consumers]]
+queue = "routemon-incident-opened-staging"
+max_batch_size = 10
+max_batch_timeout = 5
+max_retries = 5
+dead_letter_queue = "routemon-dead-letter-staging"
+
+[[env.staging.queues.consumers]]
+queue = "routemon-incident-closed-staging"
+max_batch_size = 5
+max_batch_timeout = 5
+max_retries = 5
+dead_letter_queue = "routemon-dead-letter-staging"
+
+# ---------------------------------------------------------------- production
+
+[env.production]
+name = "routemon-production"
+
+[env.production.vars]
+ENVIRONMENT = "production"
+ACCESS_TEAM_DOMAIN = "REPLACE_WITH_ACCESS_TEAM_DOMAIN"
+ACCESS_AUD = "REPLACE_WITH_PRODUCTION_ACCESS_AUD"
+
+[env.production.triggers]
+crons = ["* * * * *"]
+
+[[env.production.d1_databases]]
+binding = "DB"
+database_name = "routemon-production"
+database_id = "REPLACE_WITH_PRODUCTION_D1_ID"
+migrations_dir = "../../packages/contracts/migrations"
+
+[[env.production.r2_buckets]]
+binding = "RAW"
+bucket_name = "routemon-raw-production"
+
+[env.production.ai]
+binding = "AI"
+
+[env.production.assets]
+directory = "../ui/dist"
+binding = "ASSETS"
+not_found_handling = "single-page-application"
+run_worker_first = ["/api/*"]
+
+[[env.production.durable_objects.bindings]]
+name = "BGP_STREAM"
+class_name = "BgpStreamListener"
+
+[[env.production.queues.producers]]
+binding = "Q_COLLECT_REQUESTED"
+queue = "routemon-collect-requested-production"
+
+[[env.production.queues.producers]]
+binding = "Q_SAMPLE_INGESTED"
+queue = "routemon-sample-ingested-production"
+
+[[env.production.queues.producers]]
+binding = "Q_BGP_INGESTED"
+queue = "routemon-bgp-ingested-production"
+
+[[env.production.queues.producers]]
+binding = "Q_INCIDENT_OPENED"
+queue = "routemon-incident-opened-production"
+
+[[env.production.queues.producers]]
+binding = "Q_INCIDENT_CLOSED"
+queue = "routemon-incident-closed-production"
+
+[[env.production.queues.producers]]
+binding = "Q_DEAD_LETTER"
+queue = "routemon-dead-letter-production"
+
+[[env.production.queues.consumers]]
+queue = "routemon-collect-requested-production"
+max_batch_size = 10
+max_batch_timeout = 5
+max_retries = 5
+dead_letter_queue = "routemon-dead-letter-production"
+
+[[env.production.queues.consumers]]
+queue = "routemon-sample-ingested-production"
+max_batch_size = 50
+max_batch_timeout = 5
+max_retries = 5
+dead_letter_queue = "routemon-dead-letter-production"
+
+[[env.production.queues.consumers]]
+queue = "routemon-bgp-ingested-production"
+max_batch_size = 50
+max_batch_timeout = 5
+max_retries = 5
+dead_letter_queue = "routemon-dead-letter-production"
+
+[[env.production.queues.consumers]]
+queue = "routemon-incident-opened-production"
+max_batch_size = 10
+max_batch_timeout = 5
+max_retries = 5
+dead_letter_queue = "routemon-dead-letter-production"
+
+[[env.production.queues.consumers]]
+queue = "routemon-incident-closed-production"
+max_batch_size = 5
+max_batch_timeout = 5
+max_retries = 5
+dead_letter_queue = "routemon-dead-letter-production"
