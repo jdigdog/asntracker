@@ -1,0 +1,17 @@
+{
+  "name": "@routemon/storage",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "D1 implementations of the contracts repository interfaces, and the seed loader. Owned by the Lead.",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json",
+    "seed:sql": "tsx scripts/seed-sql.ts"
+  },
+  "dependencies": {
+    "@routemon/contracts": "*"
+  }
+}
