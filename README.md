@@ -45,7 +45,7 @@ D1 migrations and the fill-only seed, and deploys.
   `production`, and add a required-reviewer rule to `production`. The deploy job runs in the
   environment it targets, so production deploys then wait for that approval.
 - **Placeholders block every environment.** The guard skips the deploy while
-  `apps/worker/wrangler.toml` contains any `REPLACE_WITH_` value, in either environment.
+  `apps/worker/wrangler.toml` contains any quoted `"REPLACE_WITH_…"` value, in either environment.
   Staging will not deploy until the production placeholders are replaced too.
 - **Seeding happens once per campaign.** The seed inserts regions, sources and targets only
   on a campaign's first run (it writes a `seed_runs` marker), so targets deleted in the
