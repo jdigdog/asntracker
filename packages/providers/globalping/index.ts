@@ -1,9 +1,18 @@
 import type { ProbeProvider } from '@routemon/contracts';
+import { GlobalpingProvider } from './client';
+
+export { GlobalpingProvider, ProviderHttpError, measurementBody, DEFAULT_BASE_URL, DEFAULT_PACKETS, type GlobalpingOptions, type FetchLike } from './client';
+export { mapHop, mapLimits, mapMeasurement, mapProbe, mapProbeResult } from './map';
+
+/** Worker secret holding the API token. */
+export const TOKEN_SECRET = 'GLOBALPING_TOKEN';
 
 /**
- * Owned by the collector agent. Replace this stub with the real adapter.
- * Return null when the provider is not configured (e.g. its secret is missing).
+ * Builds the data-plane probe provider from the Worker environment. Returns null when the token
+ * secret is not set, so a deployment without it collects nothing instead of failing.
  */
-export function create(_env: Record<string, unknown>): ProbeProvider | null {
-  return null;
+export function create(env: Record<string, unknown>): ProbeProvider | null {
+  const token = env[TOKEN_SECRET];
+  if (typeof token !== 'string' || token.trim() === '') return null;
+  return new GlobalpingProvider({ token: token.trim() });
 }
