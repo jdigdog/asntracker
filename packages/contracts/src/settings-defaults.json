@@ -1,0 +1,17 @@
+{
+  "_notes": [
+    "Defaults for settings keys that seed/campaign-1.json does not carry.",
+    "The seed loader applies these after the seed file's own settings; seed values win.",
+    "Changing a default here does not overwrite a value already stored in D1."
+  ],
+  "settings": {
+    "detect.active_rules": ["AS_PATH_SHIFT", "IP_PATH_SHIFT", "ORIGIN_CHANGE", "MOAS", "LOSS", "LATENCY", "UNREACHABLE"],
+    "ai.narrator.model": "@cf/meta/llama-3.1-8b-instruct",
+    "ai.narrator.enabled": true,
+    "api.max_range_hours": 168,
+    "api.max_page_size": 500,
+    "bgp.watchlist.refresh_hours": 24,
+    "collect.fetch_delay_seconds": 60,
+    "collect.max_fetch_attempts": 10
+  }
+}

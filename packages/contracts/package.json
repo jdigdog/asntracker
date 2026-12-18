@@ -1,0 +1,26 @@
+{
+  "name": "@routemon/contracts",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Shared types, interfaces, queue messages, D1 migrations, route spec and fixtures. Owned by the Lead.",
+  "exports": {
+    ".": "./src/index.ts",
+    "./testing": "./src/testing/index.ts",
+    "./fixtures": "./fixtures/index.ts",
+    "./settings-defaults.json": "./src/settings-defaults.json",
+    "./openapi.json": "./openapi/openapi.json"
+  },
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json",
+    "build": "tsc -p tsconfig.build.json",
+    "openapi:build": "tsx scripts/build-openapi.ts",
+    "fixtures:scenario": "tsx scripts/build-scenario.ts"
+  },
+  "dependencies": {
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@seriousme/openapi-schema-validator": "^2.12.0"
+  }
+}
