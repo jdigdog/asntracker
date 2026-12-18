@@ -35,6 +35,22 @@ npm run fixtures:scenario  # regenerate the window scenario fixtures
 
 `tests/guardrails.test.ts` enforces the modularity checks in `CLAUDE.md`.
 
+## Deploys
+
+`.github/workflows/deploy.yml` deploys only from `main`: on every push to staging, and to
+production by a manual run. Before it migrates, it runs typecheck and tests. It then applies
+D1 migrations and the fill-only seed, and deploys.
+
+- **Required GitHub setting:** in repo Settings, Environments, create `staging` and
+  `production`, and add a required-reviewer rule to `production`. The deploy job runs in the
+  environment it targets, so production deploys then wait for that approval.
+- **Placeholders block every environment.** The guard skips the deploy while
+  `apps/worker/wrangler.toml` contains any `REPLACE_WITH_` value, in either environment.
+  Staging will not deploy until the production placeholders are replaced too.
+- **Seeding happens once per campaign.** The seed inserts regions, sources and targets only
+  on a campaign's first run (it writes a `seed_runs` marker), so targets deleted in the
+  admin portal stay deleted. Missing settings keys are filled on every deploy.
+
 Note on npm: npm 10.9 fails to resolve vitest 4.1's optional peer dependencies when it
 changes the dependency tree (`Cannot read properties of null (reading 'edgesOut')`).
 `npm ci` from the committed lockfile works with npm 10. To add or upgrade a dependency, use
