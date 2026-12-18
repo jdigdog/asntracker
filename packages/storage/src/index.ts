@@ -2,7 +2,14 @@ import type { Repositories, SqlDatabase } from '@routemon/contracts';
 import { D1CampaignRepository, D1RegionRepository, D1SourceRepository, D1TargetRepository } from './d1/config';
 import { D1MeasurementRepository, D1PathRepository, D1SampleRepository } from './d1/data';
 import { D1BgpStateRepository, D1BgpUpdateRepository, D1CoverageGapRepository, D1WatchedPrefixRepository } from './d1/bgp';
-import { D1AuditLogRepository, D1BaselineRepository, D1EventRepository, D1IncidentRepository, D1SettingsRepository } from './d1/detection';
+import {
+  D1AuditLogRepository,
+  D1BaselineRepository,
+  D1EventRepository,
+  D1IncidentRepository,
+  D1SeedRunRepository,
+  D1SettingsRepository,
+} from './d1/detection';
 import { D1ResourceStore } from './d1/resources';
 
 export interface StorageOptions {
@@ -30,6 +37,7 @@ export function createRepositories(db: SqlDatabase, options: StorageOptions = {}
     incidents: new D1IncidentRepository(db),
     settings: new D1SettingsRepository(db),
     auditLog: new D1AuditLogRepository(db),
+    seedRuns: new D1SeedRunRepository(db),
     resources: new D1ResourceStore(db, newId),
   };
 }
@@ -37,4 +45,4 @@ export function createRepositories(db: SqlDatabase, options: StorageOptions = {}
 export { createSettingsReader } from './settings-reader';
 export { loadSeed, type SeedOptions, type SeedReport } from './seed';
 export { MAX_UPDATE_BATCH } from './d1/bgp';
-export { createRecordingDb, renderSql, type RecordingDatabase } from './recording';
+export { createRecordingDb, renderSeedSql, renderSql, type RecordingDatabase } from './recording';

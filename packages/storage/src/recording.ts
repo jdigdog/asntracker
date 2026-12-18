@@ -59,12 +59,37 @@ export function renderSql(statements: { sql: string; params: unknown[] }[]): str
   return statements
     .map(({ sql, params }) => {
       let i = 0;
-      const text = sql.replace(/\?/g, () => {
+      const text = sql.replace(/\s+/g, ' ').trim().replace(/\?/g, () => {
         if (i >= params.length) throw new Error('too few parameters');
         return literal(params[i++]);
       });
       if (i !== params.length) throw new Error('too many parameters');
-      return text.replace(/\s+/g, ' ').trim() + ';';
+      return text + ';';
     })
     .join('\n') + '\n';
+}
+
+/** Tables whose seed rows are inserted only while the campaign has no seed_runs marker. */
+export const MARKER_GUARDED_TABLES = ['campaigns', 'regions', 'sources', 'targets'];
+
+const INSERT_VALUES = /^INSERT INTO (\w+) \(([^)]*)\) VALUES \(([^)]*)\) (ON CONFLICT.*)$/;
+
+/**
+ * Renders recorded seed statements so that applying the SQL behaves like loadSeed in fill
+ * mode: inserts into MARKER_GUARDED_TABLES become INSERT ... SELECT ... WHERE NOT EXISTS
+ * (seed_runs marker for the campaign). Settings and the marker insert stay plain fill-only.
+ */
+export function renderSeedSql(statements: { sql: string; params: unknown[] }[], campaignId: string): string {
+  const guarded = statements.map(({ sql, params }) => {
+    const flat = sql.replace(/\s+/g, ' ').trim();
+    const m = INSERT_VALUES.exec(flat);
+    if (!m) throw new Error(`unexpected seed statement: ${flat}`);
+    const [, table, columns, values, conflict] = m as unknown as [string, string, string, string, string];
+    if (!MARKER_GUARDED_TABLES.includes(table)) return { sql: flat, params };
+    return {
+      sql: `INSERT INTO ${table} (${columns}) SELECT ${values} WHERE NOT EXISTS (SELECT 1 FROM seed_runs WHERE campaign_id = ?) ${conflict}`,
+      params: [...params, campaignId],
+    };
+  });
+  return renderSql(guarded);
 }

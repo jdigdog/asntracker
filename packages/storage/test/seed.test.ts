@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { createTestDb } from '@routemon/contracts/testing';
 import { describe, expect, it } from 'vitest';
-import { createRecordingDb, createRepositories, createSettingsReader, loadSeed, renderSql } from '../src/index';
+import { createRecordingDb, createRepositories, createSettingsReader, loadSeed, renderSeedSql } from '../src/index';
 
 const seed = JSON.parse(readFileSync(join(import.meta.dirname, '../../../seed/campaign-1.json'), 'utf8'));
 const NOW = '2026-12-18T00:00:00Z';
@@ -55,16 +55,103 @@ describe('loadSeed', () => {
   });
 
   it('renders a fill-only SQL file that loads into a fresh database and is safe to re-apply', async () => {
-    const rec = createRecordingDb();
-    await loadSeed(createRepositories(rec), seed, { now: NOW });
-    const sql = renderSql(rec.statements);
+    const sql = await seedSql();
     expect(sql).not.toMatch(/\?/);
-    expect(rec.statements.every((s) => /ON CONFLICT[^;]*DO NOTHING/.test(s.sql))).toBe(true);
     const db = createTestDb();
     db.exec(sql);
     db.exec(sql);
     expect(count(db, 'regions')).toBe(22);
     expect(count(db, 'sources')).toBe(32);
     expect(count(db, 'targets')).toBe(20);
+    expect(count(db, 'seed_runs')).toBe(1);
+  });
+
+  it('keeps string values intact when rendering SQL', async () => {
+    const odd = structuredClone(seed);
+    odd.campaign.name = "Two  spaces\nand a quote's";
+    const db = createTestDb();
+    db.exec(await seedSql(odd));
+    expect((await createRepositories(db).campaigns.get(seed.campaign.id))!.name).toBe(odd.campaign.name);
   });
 });
+
+/* A target and a source an admin deleted must not come back on the next seed or deploy. */
+describe('seed marker: deleted rows stay deleted', () => {
+  async function deleteOneTargetAndSource(db: ReturnType<typeof createTestDb>) {
+    const repos = createRepositories(db);
+    const target = (await repos.targets.list({ campaignId: seed.campaign.id }, { limit: 1 })).items[0]!;
+    expect(await repos.targets.delete(target.id)).toBe(true);
+    const source = (await repos.sources.list(seed.campaign.id)).find((s) => s.fallbackFor !== null)!;
+    db.sqlite.prepare('DELETE FROM sources WHERE id = ?').run(source.id);
+    return { targetId: target.id, sourceId: source.id };
+  }
+
+  it('loadSeed in fill and force mode does not re-insert them', async () => {
+    const db = createTestDb();
+    const repos = createRepositories(db);
+    const first = await loadSeed(repos, seed, { now: NOW });
+    expect(first.childRows).toBe('seeded');
+    const { targetId, sourceId } = await deleteOneTargetAndSource(db);
+
+    const again = await loadSeed(repos, seed, { now: '2026-12-19T00:00:00Z' });
+    expect(again.childRows).toBe('skipped');
+    await loadSeed(repos, seed, { now: '2026-12-20T00:00:00Z', mode: 'force' });
+    expect(await repos.targets.get(targetId)).toBeNull();
+    expect(await repos.sources.get(sourceId)).toBeNull();
+    expect(count(db, 'targets')).toBe(19);
+    expect(count(db, 'sources')).toBe(31);
+    expect((await repos.seedRuns.get(seed.campaign.id))!.appliedAt).toBe(NOW);
+  });
+
+  it('the rendered seed SQL does not re-insert them', async () => {
+    const db = createTestDb();
+    const sql = await seedSql();
+    db.exec(sql);
+    const { targetId, sourceId } = await deleteOneTargetAndSource(db);
+    db.exec(sql);
+    const repos = createRepositories(db);
+    expect(await repos.targets.get(targetId)).toBeNull();
+    expect(await repos.sources.get(sourceId)).toBeNull();
+    expect(count(db, 'targets')).toBe(19);
+    expect(count(db, 'sources')).toBe(31);
+  });
+
+  it('SQL and loadSeed share the marker in both directions', async () => {
+    const viaSql = createTestDb();
+    viaSql.exec(await seedSql());
+    const { targetId } = await deleteOneTargetAndSource(viaSql);
+    expect((await loadSeed(createRepositories(viaSql), seed, { now: NOW })).childRows).toBe('skipped');
+    expect(await createRepositories(viaSql).targets.get(targetId)).toBeNull();
+
+    const viaLoader = createTestDb();
+    await loadSeed(createRepositories(viaLoader), seed, { now: NOW });
+    const gone = await deleteOneTargetAndSource(viaLoader);
+    viaLoader.exec(await seedSql());
+    expect(await createRepositories(viaLoader).targets.get(gone.targetId)).toBeNull();
+  });
+
+  it('still fills settings keys that are missing on later runs', async () => {
+    const db = createTestDb();
+    db.exec(await seedSql());
+    db.sqlite.prepare(`DELETE FROM settings WHERE key = 'api.max_range_hours'`).run();
+    db.exec(await seedSql());
+    expect(await createRepositories(db).settings.get('api.max_range_hours')).not.toBeNull();
+  });
+
+  it('an interrupted first run (no marker yet) completes on the next run', async () => {
+    const db = createTestDb();
+    const repos = createRepositories(db);
+    await loadSeed(repos, seed, { now: NOW });
+    db.sqlite.prepare('DELETE FROM seed_runs').run();
+    db.sqlite.prepare('DELETE FROM targets').run();
+    const rerun = await loadSeed(repos, seed, { now: NOW });
+    expect(rerun.childRows).toBe('seeded');
+    expect(count(db, 'targets')).toBe(20);
+  });
+});
+
+async function seedSql(file: unknown = seed): Promise<string> {
+  const rec = createRecordingDb();
+  await loadSeed(createRepositories(rec), file, { now: NOW });
+  return renderSeedSql(rec.statements, (file as typeof seed).campaign.id);
+}

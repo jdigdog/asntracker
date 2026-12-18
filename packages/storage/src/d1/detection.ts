@@ -17,6 +17,8 @@ import type {
   NarrativeUpdate,
   Page,
   PageRequest,
+  SeedRun,
+  SeedRunRepository,
   Setting,
   SettingsRepository,
   SqlDatabase,
@@ -346,5 +348,23 @@ export class D1AuditLogRepository implements AuditLogRepository {
       .bind(...w.params, limit + 1)
       .all<Row>();
     return toPage(results.map(auditRow), limit, (a) => ({ k: a.at, id: a.id }));
+  }
+}
+
+/* ---------- seed_runs ---------- */
+
+export class D1SeedRunRepository implements SeedRunRepository {
+  constructor(private readonly db: SqlDatabase) {}
+
+  async get(campaignId: string): Promise<SeedRun | null> {
+    const r = await this.db.prepare('SELECT * FROM seed_runs WHERE campaign_id = ?').bind(campaignId).first<Row>();
+    return r ? { campaignId: str(r.campaign_id), appliedAt: str(r.applied_at), mode: str(r.mode) as SeedRun['mode'] } : null;
+  }
+
+  async record(run: SeedRun) {
+    await this.db
+      .prepare('INSERT INTO seed_runs (campaign_id, applied_at, mode) VALUES (?, ?, ?) ON CONFLICT (campaign_id) DO NOTHING')
+      .bind(run.campaignId, run.appliedAt, run.mode)
+      .run();
   }
 }
