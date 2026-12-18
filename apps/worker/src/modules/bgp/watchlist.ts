@@ -1,0 +1,128 @@
+import {
+  RateLimitedError,
+  type Campaign,
+  type ModuleContext,
+  type Region,
+  type Settings,
+  type Target,
+  type WatchedPrefix,
+} from '@routemon/contracts';
+import { isAddress, within } from './cidr';
+import { chooseRegion } from './regions';
+
+/**
+ * The watch list: every published range of a campaign, plus the announced more-specific
+ * prefixes inside each range, refreshed every `bgp.watchlist.refresh_hours`. Discovered
+ * prefixes that are no longer announced are deactivated, never deleted.
+ */
+
+/** Upper bound on discovered prefixes kept per published range (bounds rows and poll calls). */
+export const MAX_DISCOVERED_PER_RANGE = 256;
+
+const HOUR = 3_600_000;
+
+/** Published ranges whose row is missing or older than the refresh period. */
+export function staleRanges(campaign: Pick<Campaign, 'publishedRanges'>, watched: readonly WatchedPrefix[], now: Date, settings: Pick<Settings, 'bgp.watchlist.refresh_hours'>): string[] {
+  const byPrefix = new Map(watched.map((w) => [w.prefix, w]));
+  const cutoff = now.getTime() - settings['bgp.watchlist.refresh_hours'] * HOUR;
+  return [...new Set(campaign.publishedRanges.map((r) => r.prefix))].filter((range) => {
+    const row = byPrefix.get(range);
+    return !row || row.origin !== 'published' || Date.parse(row.lastSeenAt) <= cutoff;
+  });
+}
+
+/** Target addresses per region: literal IP hosts plus addresses the probes resolved recently. */
+export async function targetAddresses(ctx: ModuleContext, campaignId: string, now: Date, lookbackMinutes: number): Promise<Map<string, string[]>> {
+  const out = new Map<string, Set<string>>();
+  const add = (regionId: string, addr: string | null) => {
+    if (!addr || !isAddress(addr)) return;
+    let set = out.get(regionId);
+    if (!set) out.set(regionId, (set = new Set()));
+    set.add(addr);
+  };
+  let cursor: string | undefined;
+  do {
+    const page = await ctx.repos.targets.list({ campaignId, enabled: true }, { cursor, limit: 500 });
+    for (const t of page.items as Target[]) if (t.state !== 'retired') add(t.regionId, t.host);
+    cursor = page.nextCursor ?? undefined;
+  } while (cursor);
+  for (const s of await ctx.repos.samples.latestPerPair(campaignId, now.toISOString(), lookbackMinutes)) add(s.regionId, s.resolvedAddress);
+  return new Map([...out].map(([k, v]) => [k, [...v]]));
+}
+
+export interface RefreshReport {
+  ranges: string[];
+  discovered: number;
+  deactivated: number;
+  failed: { range: string; error: string }[];
+  /** Set when the provider rate-limited a call; the remaining ranges were skipped. */
+  rateLimitedUntil: string | null;
+  calls: number;
+}
+
+/**
+ * Refreshes the given published ranges. A range whose lookup fails keeps its rows as they are
+ * (nothing is deactivated on a failed lookup) and stays stale, so a later tick retries it.
+ */
+export async function refreshWatchList(
+  ctx: ModuleContext,
+  campaign: Campaign,
+  regions: readonly Region[],
+  existing: readonly WatchedPrefix[],
+  ranges: readonly string[],
+  now: Date,
+  settings: Pick<Settings, 'bgp.watchlist.refresh_hours'>,
+): Promise<RefreshReport> {
+  const provider = ctx.providers.bgpPoll;
+  const report: RefreshReport = { ranges: [...ranges], discovered: 0, deactivated: 0, failed: [], rateLimitedUntil: null, calls: 0 };
+  if (!provider || ranges.length === 0) return report;
+
+  const at = now.toISOString();
+  const byPrefix = new Map(existing.map((w) => [w.prefix, w]));
+  const published = new Set(campaign.publishedRanges.map((r) => r.prefix));
+  const addresses = await targetAddresses(ctx, campaign.id, now, settings['bgp.watchlist.refresh_hours'] * 60);
+
+  for (const range of ranges) {
+    let announced: string[];
+    try {
+      report.calls += 1;
+      announced = await provider.prefixesWithin(range);
+    } catch (e) {
+      if (e instanceof RateLimitedError) {
+        report.rateLimitedUntil = e.retryAt ?? new Date(now.getTime() + 2 * 60_000).toISOString();
+        break;
+      }
+      report.failed.push({ range, error: String(e) });
+      ctx.log.warn('bgp: watch-list lookup failed', { range, error: String(e) });
+      continue;
+    }
+    // More-specifics only; a nested published range is watched under its own row.
+    const discovered = announced.filter((p) => p !== range && within(p, range) && !published.has(p)).slice(0, MAX_DISCOVERED_PER_RANGE);
+    if (announced.length > discovered.length + 1) {
+      ctx.log.debug('bgp: watch-list entries skipped', { range, announced: announced.length, kept: discovered.length });
+    }
+    for (const prefix of [range, ...discovered]) {
+      const prev = byPrefix.get(prefix);
+      const latest = await ctx.repos.bgpStates.latest(prefix);
+      const choice = chooseRegion(prefix, latest?.campaignAsnsSeen ?? [], regions, addresses);
+      const row: WatchedPrefix = {
+        campaignId: campaign.id,
+        prefix,
+        parentRange: range,
+        regionId: choice.regionId,
+        origin: prefix === range ? 'published' : 'discovered',
+        firstSeenAt: prev?.firstSeenAt ?? at,
+        lastSeenAt: at,
+        active: true,
+      };
+      await ctx.repos.watchedPrefixes.upsert(row);
+      if (prev?.regionId !== row.regionId) {
+        ctx.log.info('bgp: prefix region mapped', { prefix, regionId: row.regionId, evidence: choice.evidence });
+      }
+    }
+    report.discovered += discovered.length;
+    report.deactivated += await ctx.repos.watchedPrefixes.deactivateMissing(campaign.id, range, discovered, at);
+  }
+  ctx.log.info('bgp: watch list refreshed', { campaignId: campaign.id, ...report, failed: report.failed.length });
+  return report;
+}

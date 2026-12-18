@@ -1,0 +1,264 @@
+import {
+  RateLimitedError,
+  isDue,
+  makeMessage,
+  rawKey,
+  regionModes,
+  type Campaign,
+  type CoverageGap,
+  type ModuleContext,
+  type Region,
+  type RegionMode,
+  type Settings,
+  type WatchedPrefix,
+} from '@routemon/contracts';
+import { minuteFloor, stateMessageId, storageSafe } from './ids';
+import { regionByAsn } from './regions';
+import { refreshWatchList, staleRanges } from './watchlist';
+
+/**
+ * Route poller, run from the minute cron. Each watched prefix is polled at the cadence of its
+ * region's mode (bgp.poll.baseline_minutes / window_minutes / settle_minutes); an unassigned
+ * prefix follows the fastest mode any region is in. Every poll stores one bgp_state row and
+ * emits bgp.ingested. Raising events is the detector's job.
+ *
+ * Bounds: at most MAX_POLLS_PER_TICK calls per tick, POLL_CONCURRENCY at a time, each with the
+ * provider's timeout. A rate-limit answer stops the tick and opens a "poll" coverage gap that
+ * holds the retry time; no poll runs until then. The gap closes on the next successful poll.
+ */
+
+export const MAX_POLLS_PER_TICK = 30;
+export const POLL_CONCURRENCY = 6;
+/** Longest back-off after repeated rate limiting. */
+export const MAX_BACKOFF_SECONDS = 1800;
+const MIN_BACKOFF_SECONDS = 60;
+
+type PollSettings = Pick<
+  Settings,
+  | 'bgp.poll.baseline_minutes'
+  | 'bgp.poll.window_minutes'
+  | 'bgp.poll.settle_minutes'
+  | 'bgp.watchlist.refresh_hours'
+  | 'cadence.window.margin_minutes'
+  | 'cadence.settle.hours'
+>;
+
+export function pollPeriod(mode: RegionMode, s: PollSettings): number {
+  if (mode === 'window') return s['bgp.poll.window_minutes'];
+  if (mode === 'settle') return s['bgp.poll.settle_minutes'];
+  return s['bgp.poll.baseline_minutes'];
+}
+
+/** Period for a watched prefix: its region's mode, or the fastest active mode when unassigned. */
+export function prefixPeriod(regionId: string | null, modes: ReadonlyMap<string, RegionMode>, s: PollSettings): number {
+  if (regionId !== null) return pollPeriod(modes.get(regionId) ?? 'baseline', s);
+  return Math.min(pollPeriod('baseline', s), ...[...modes.values()].map((m) => pollPeriod(m, s)));
+}
+
+/* ---------- rate-limit back-off, persisted in the open poll gap ---------- */
+
+const RATE_LIMIT = /^rate limited; backoff (\d+)s; retry after (\S+)$/;
+
+export function rateLimitReason(backoffSeconds: number, retryAt: string): string {
+  return `rate limited; backoff ${backoffSeconds}s; retry after ${retryAt}`;
+}
+
+export function parseRateLimit(gap: Pick<CoverageGap, 'reason'> | null): { backoffSeconds: number; retryAt: string } | null {
+  const m = gap ? RATE_LIMIT.exec(gap.reason) : null;
+  return m ? { backoffSeconds: Number(m[1]), retryAt: m[2]! } : null;
+}
+
+/** Next back-off: the provider's retry time, at least double the previous back-off, capped. */
+export function nextBackoff(tick: Date, providerRetryAt: string | null, previous: { backoffSeconds: number } | null): { backoffSeconds: number; retryAt: string } {
+  const fromProvider = providerRetryAt ? Math.ceil((Date.parse(providerRetryAt) - tick.getTime()) / 1000) : 0;
+  const doubled = previous ? previous.backoffSeconds * 2 : MIN_BACKOFF_SECONDS;
+  const backoffSeconds = Math.min(MAX_BACKOFF_SECONDS, Math.max(MIN_BACKOFF_SECONDS, fromProvider, doubled));
+  return { backoffSeconds, retryAt: new Date(tick.getTime() + backoffSeconds * 1000).toISOString() };
+}
+
+/* ---------- one tick ---------- */
+
+export interface PollReport {
+  campaignId: string;
+  due: number;
+  polled: number;
+  stored: number;
+  unchanged: number;
+  failed: number;
+  skippedOverCap: number;
+  rateLimitedUntil: string | null;
+  refreshed: string[];
+  providerCalls: number;
+}
+
+async function pool<T>(items: readonly T[], limit: number, run: (item: T) => Promise<void>): Promise<void> {
+  let next = 0;
+  const worker = async () => {
+    while (next < items.length) await run(items[next++]!);
+  };
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
+}
+
+export async function pollCampaign(ctx: ModuleContext, campaign: Campaign, tick: Date, settings: PollSettings): Promise<PollReport | null> {
+  const provider = ctx.providers.bgpPoll;
+  if (!provider) return null;
+  const regions: Region[] = await ctx.repos.regions.listByCampaign(campaign.id);
+  const modes = regionModes(regions, tick, settings);
+
+  // Cheap exit on most ticks: nothing can be due unless one of the active periods divides now.
+  const periods = new Set([pollPeriod('baseline', settings), ...[...modes.values()].map((m) => pollPeriod(m, settings))]);
+  if (![...periods].some((p) => isDue(tick, p))) return null;
+
+  const report: PollReport = {
+    campaignId: campaign.id,
+    due: 0,
+    polled: 0,
+    stored: 0,
+    unchanged: 0,
+    failed: 0,
+    skippedOverCap: 0,
+    rateLimitedUntil: null,
+    refreshed: [],
+    providerCalls: 0,
+  };
+
+  const gap = await ctx.repos.coverageGaps.openGap('poll');
+  const limited = parseRateLimit(gap);
+  if (limited && Date.parse(limited.retryAt) > tick.getTime()) {
+    report.rateLimitedUntil = limited.retryAt;
+    ctx.log.info('bgp: polling paused after rate limiting', { until: limited.retryAt });
+    return report;
+  }
+
+  let watched: WatchedPrefix[] = await ctx.repos.watchedPrefixes.list(campaign.id);
+  // Refresh only on baseline-cadence ticks, so a failing lookup is retried a few times an hour
+  // at most, never every minute during a window.
+  const stale = isDue(tick, pollPeriod('baseline', settings)) ? staleRanges(campaign, watched, tick, settings) : [];
+  let rateLimitedAt: string | null = null;
+  if (stale.length > 0) {
+    const r = await refreshWatchList(ctx, campaign, regions, watched, stale, tick, settings);
+    report.providerCalls += r.calls;
+    report.refreshed = r.ranges;
+    rateLimitedAt = r.rateLimitedUntil;
+    watched = await ctx.repos.watchedPrefixes.list(campaign.id);
+  }
+
+  // Published ranges are always polled, even before their first watch-list row exists.
+  const candidates = new Map<string, WatchedPrefix>();
+  for (const w of watched) if (w.active) candidates.set(w.prefix, w);
+  for (const r of campaign.publishedRanges) {
+    if (!candidates.has(r.prefix)) {
+      const at = tick.toISOString();
+      candidates.set(r.prefix, { campaignId: campaign.id, prefix: r.prefix, parentRange: r.prefix, regionId: null, origin: 'published', firstSeenAt: at, lastSeenAt: at, active: true });
+    }
+  }
+  const due = [...candidates.values()]
+    .map((w) => ({ w, period: prefixPeriod(w.regionId, modes, settings) }))
+    .filter((d) => isDue(tick, d.period))
+    .sort((a, b) => a.period - b.period || a.w.prefix.localeCompare(b.w.prefix));
+  report.due = due.length;
+  const run = rateLimitedAt ? [] : due.slice(0, MAX_POLLS_PER_TICK);
+  report.skippedOverCap = rateLimitedAt ? 0 : due.length - run.length;
+  if (report.skippedOverCap > 0) ctx.log.warn('bgp: poll cap reached; prefixes skipped this tick', { skipped: report.skippedOverCap, cap: MAX_POLLS_PER_TICK });
+
+  const campaignAsns = [...new Set(regions.map((r) => r.asn))];
+  const errors: string[] = [];
+  await pool(run, POLL_CONCURRENCY, async ({ w }) => {
+    if (rateLimitedAt) return;
+    try {
+      report.providerCalls += 1;
+      const stored = await pollPrefix(ctx, campaign.id, w, regions, campaignAsns, tick);
+      report.polled += 1;
+      if (stored) report.stored += 1;
+      else report.unchanged += 1;
+    } catch (e) {
+      if (e instanceof RateLimitedError) {
+        rateLimitedAt ??= e.retryAt ?? tick.toISOString();
+        return;
+      }
+      report.failed += 1;
+      errors.push(String(e));
+      ctx.log.warn('bgp: poll failed', { prefix: w.prefix, error: String(e) });
+    }
+  });
+
+  if (rateLimitedAt) {
+    const next = nextBackoff(tick, rateLimitedAt, limited);
+    report.rateLimitedUntil = next.retryAt;
+    if (gap) await ctx.repos.coverageGaps.close(gap.id, tick.toISOString());
+    await ctx.repos.coverageGaps.open('poll', tick.toISOString(), rateLimitReason(next.backoffSeconds, next.retryAt));
+    ctx.log.warn('bgp: rate limited; polling paused', { until: next.retryAt, backoffSeconds: next.backoffSeconds });
+  } else if (report.polled > 0 && gap) {
+    await ctx.repos.coverageGaps.close(gap.id, tick.toISOString());
+  } else if (report.polled === 0 && report.failed > 0 && !gap) {
+    await ctx.repos.coverageGaps.open('poll', tick.toISOString(), `poll failed: ${errors[0]}`.slice(0, 500));
+  }
+  if (report.due > 0) ctx.log.info('bgp: poll tick', { ...report });
+  return report;
+}
+
+/**
+ * Polls one prefix, maps its region from the campaign ASNs seen, stores the state and emits
+ * bgp.ingested. Returns false when the provider's data time equals the latest stored row (no
+ * new data, or a repeated tick): nothing is stored then.
+ */
+export async function pollPrefix(
+  ctx: ModuleContext,
+  campaignId: string,
+  w: WatchedPrefix,
+  regions: readonly Region[],
+  campaignAsns: number[],
+  tick: Date,
+): Promise<boolean> {
+  const { state, raw } = await ctx.providers.bgpPoll!.routesForPrefix(w.prefix, { campaignAsns, regionId: w.regionId });
+
+  const byAsn = regionByAsn(state.campaignAsnsSeen, regions);
+  let regionId = w.regionId;
+  if (byAsn.regionId !== null && byAsn.regionId !== w.regionId) {
+    regionId = byAsn.regionId;
+    await ctx.repos.watchedPrefixes.assignRegion(campaignId, w.prefix, regionId);
+    ctx.log.info('bgp: prefix region mapped', { prefix: w.prefix, regionId, evidence: 'asn' });
+  }
+
+  const latest = await ctx.repos.bgpStates.latest(w.prefix);
+  if (latest && latest.polledAt === state.polledAt) return false;
+
+  let key: string | null = null;
+  try {
+    key = rawKey('bgp-state', state.polledAt, `${storageSafe(w.prefix)}-${storageSafe(state.polledAt)}`);
+    await ctx.raw.put(key, JSON.stringify(raw), { prefix: w.prefix, provider: ctx.providers.bgpPoll!.key });
+  } catch (e) {
+    key = null;
+    ctx.log.warn('bgp: raw store write failed', { prefix: w.prefix, error: String(e) });
+  }
+
+  const id = await ctx.repos.bgpStates.insert({ ...state, prefix: w.prefix, regionId, rawKey: key });
+  await ctx.bus.send(
+    makeMessage('bgp.ingested', {
+      id: stateMessageId(id),
+      emittedAt: tick.toISOString(),
+      campaignId,
+      kind: 'state',
+      prefix: w.prefix,
+      regionId,
+      bgpStateId: id,
+    }),
+  );
+  return true;
+}
+
+/** Cron entry: polls every campaign; one campaign failing does not stop the others. */
+export async function pollTick(ctx: ModuleContext, at: Date): Promise<PollReport[]> {
+  if (!ctx.providers.bgpPoll) return [];
+  const tick = minuteFloor(at);
+  const settings = await ctx.settings.all();
+  const campaigns = await ctx.repos.campaigns.list();
+  const out: PollReport[] = [];
+  const results = await Promise.allSettled(campaigns.map((c) => pollCampaign(ctx, c, tick, settings)));
+  results.forEach((r, i) => {
+    if (r.status === 'fulfilled') {
+      if (r.value) out.push(r.value);
+    } else ctx.log.error('bgp: poll tick failed', { campaignId: campaigns[i]!.id, error: String(r.reason) });
+  });
+  return out;
+}
