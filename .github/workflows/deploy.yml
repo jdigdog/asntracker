@@ -1,0 +1,51 @@
+name: Deploy
+
+# Deploys the Worker from GitHub Actions so build agents never hold Cloudflare credentials.
+# Requires repo secrets CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID.
+# Does nothing until the Lead has added apps/worker/wrangler.toml.
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: Worker environment
+        type: choice
+        options: [staging, production]
+        default: staging
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Detect worker
+        id: worker
+        run: |
+          if [ -f apps/worker/wrangler.toml ]; then echo "present=true" >> "$GITHUB_OUTPUT"; else echo "present=false" >> "$GITHUB_OUTPUT"; fi
+
+      - uses: actions/setup-node@v4
+        if: steps.worker.outputs.present == 'true'
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install
+        if: steps.worker.outputs.present == 'true'
+        run: npm ci
+
+      - name: Build UI
+        if: steps.worker.outputs.present == 'true'
+        run: npm run build --if-present
+
+      - name: Deploy
+        if: steps.worker.outputs.present == 'true'
+        uses: cloudflare/wrangler-action@v3
+        with:
+          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          workingDirectory: apps/worker
+          # Pushes to main go to staging. Production is a manual run of this workflow.
+          command: deploy --env ${{ github.event.inputs.environment || 'staging' }}

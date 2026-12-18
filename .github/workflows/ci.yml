@@ -1,0 +1,38 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Detect workspace
+        id: ws
+        run: |
+          if [ -f package.json ]; then echo "present=true" >> "$GITHUB_OUTPUT"; else echo "present=false" >> "$GITHUB_OUTPUT"; fi
+
+      - uses: actions/setup-node@v4
+        if: steps.ws.outputs.present == 'true'
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install
+        if: steps.ws.outputs.present == 'true'
+        run: npm ci
+
+      - name: Typecheck
+        if: steps.ws.outputs.present == 'true'
+        run: npm run typecheck --if-present
+
+      - name: Test
+        if: steps.ws.outputs.present == 'true'
+        run: npm test --if-present
+
+      - name: Validate seed data
+        run: python3 -c "import json; d=json.load(open('seed/campaign-1.json')); assert len(d['regions'])==22, len(d['regions'])"

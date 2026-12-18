@@ -1,0 +1,66 @@
+{
+  "_notes": [
+    "Window times are UTC and ASSUME 'Sunday 02:00-04:00 local time' means each region's own time zone. Confirm before relying on them.",
+    "The mapping of Genesys region names to AWS region codes is inferred. Confirm.",
+    "Mexico and European Sovereign have no published netdiag host; they are BGP-only until a target is added in the admin portal.",
+    "source_metro lists the preferred metro first, then fallbacks."
+  ],
+  "campaign": {
+    "id": "genesys-asn-2027",
+    "name": "Genesys Cloud ASN migration, January 2027",
+    "excluded_source_asns": [16509, 14618],
+    "default_probe": { "type": "mtr", "protocol": "TCP", "port": 3478 },
+    "published_ranges": [
+      { "scope": "commercial", "prefix": "52.129.96.0/20" },
+      { "scope": "commercial", "prefix": "169.150.104.0/21" },
+      { "scope": "commercial", "prefix": "167.234.48.0/20" },
+      { "scope": "commercial", "prefix": "136.245.64.0/18" },
+      { "scope": "fedramp", "prefix": "164.152.64.0/22" },
+      { "scope": "eu-sovereign", "prefix": "158.94.160.0/22" }
+    ]
+  },
+  "regions": [
+    { "name": "Seoul", "aws_region": "ap-northeast-2", "asn": 402871, "window_start": "2027-01-09T17:00:00Z", "window_end": "2027-01-09T19:00:00Z", "target": "netdiag.apne2.pure.cloud", "source_metro": ["Seoul"] },
+    { "name": "Singapore", "aws_region": "ap-southeast-1", "asn": 402874, "window_start": "2027-01-09T18:00:00Z", "window_end": "2027-01-09T20:00:00Z", "target": "netdiag.apse1.pure.cloud", "source_metro": ["Singapore"] },
+    { "name": "Mumbai", "aws_region": "ap-south-1", "asn": 402873, "window_start": "2027-01-09T20:30:00Z", "window_end": "2027-01-09T22:30:00Z", "target": "netdiag.aps1.pure.cloud", "source_metro": ["Mumbai"] },
+    { "name": "Sao Paulo", "aws_region": "sa-east-1", "asn": 402885, "window_start": "2027-01-10T05:00:00Z", "window_end": "2027-01-10T07:00:00Z", "target": "netdiag.sae1.pure.cloud", "source_metro": ["Sao Paulo"] },
+
+    { "name": "Sydney", "aws_region": "ap-southeast-2", "asn": 402875, "window_start": "2027-01-16T15:00:00Z", "window_end": "2027-01-16T17:00:00Z", "target": "netdiag.apse2.pure.cloud", "source_metro": ["Sydney"] },
+    { "name": "Osaka", "aws_region": "ap-northeast-3", "asn": 402872, "window_start": "2027-01-16T17:00:00Z", "window_end": "2027-01-16T19:00:00Z", "target": "netdiag.apne3.pure.cloud", "source_metro": ["Osaka", "Tokyo"] },
+    { "name": "Hong Kong", "aws_region": "ap-east-1", "asn": 402869, "window_start": "2027-01-16T18:00:00Z", "window_end": "2027-01-16T20:00:00Z", "target": "netdiag.ape1.pure.cloud", "source_metro": ["Hong Kong"] },
+    { "name": "Jakarta", "aws_region": "ap-southeast-3", "asn": 402876, "window_start": "2027-01-16T19:00:00Z", "window_end": "2027-01-16T21:00:00Z", "target": "netdiag.apse3.pure.cloud", "source_metro": ["Jakarta", "Singapore"] },
+    { "name": "UAE", "aws_region": "me-central-1", "asn": 402883, "window_start": "2027-01-16T22:00:00Z", "window_end": "2027-01-17T00:00:00Z", "target": "netdiag.mec1.pure.cloud", "source_metro": ["Dubai", "Abu Dhabi"] },
+    { "name": "Cape Town", "aws_region": "af-south-1", "asn": 402868, "window_start": "2027-01-17T00:00:00Z", "window_end": "2027-01-17T02:00:00Z", "target": "netdiag.afs1.pure.cloud", "source_metro": ["Cape Town", "Johannesburg"] },
+    { "name": "Paris", "aws_region": "eu-west-3", "asn": 402882, "window_start": "2027-01-17T01:00:00Z", "window_end": "2027-01-17T03:00:00Z", "target": "netdiag.euw3.pure.cloud", "source_metro": ["Paris"] },
+    { "name": "Zurich", "aws_region": "eu-central-2", "asn": 402879, "window_start": "2027-01-17T01:00:00Z", "window_end": "2027-01-17T03:00:00Z", "target": "netdiag.euc2.pure.cloud", "source_metro": ["Zurich"] },
+    { "name": "Ireland", "aws_region": "eu-west-1", "asn": 402880, "window_start": "2027-01-17T02:00:00Z", "window_end": "2027-01-17T04:00:00Z", "target": "netdiag.euw1.pure.cloud", "source_metro": ["Dublin"] },
+    { "name": "Canada", "aws_region": "ca-central-1", "asn": 402877, "window_start": "2027-01-17T07:00:00Z", "window_end": "2027-01-17T09:00:00Z", "target": "netdiag.cac1.pure.cloud", "source_metro": ["Montreal", "Toronto"] },
+    { "name": "Mexico", "aws_region": "mx-central-1", "asn": 402884, "window_start": "2027-01-17T08:00:00Z", "window_end": "2027-01-17T10:00:00Z", "target": null, "source_metro": ["Mexico City", "Queretaro"] },
+
+    { "name": "Tokyo", "aws_region": "ap-northeast-1", "asn": 402870, "window_start": "2027-01-23T17:00:00Z", "window_end": "2027-01-23T19:00:00Z", "target": "netdiag.apne1.pure.cloud", "source_metro": ["Tokyo"] },
+    { "name": "Frankfurt", "aws_region": "eu-central-1", "asn": 402878, "window_start": "2027-01-24T01:00:00Z", "window_end": "2027-01-24T03:00:00Z", "target": "netdiag.euc1.pure.cloud", "source_metro": ["Frankfurt"] },
+    { "name": "London", "aws_region": "eu-west-2", "asn": 402881, "window_start": "2027-01-24T02:00:00Z", "window_end": "2027-01-24T04:00:00Z", "target": "netdiag.euw2.pure.cloud", "source_metro": ["London"] },
+    { "name": "US East", "aws_region": "us-east-1", "asn": 402867, "window_start": "2027-01-24T07:00:00Z", "window_end": "2027-01-24T09:00:00Z", "target": "netdiag.use1.pure.cloud", "source_metro": ["Ashburn", "New York"] },
+
+    { "name": "European Sovereign", "aws_region": "eusc-de-east-1", "asn": 218990, "window_start": "2027-01-31T01:00:00Z", "window_end": "2027-01-31T03:00:00Z", "target": null, "source_metro": ["Berlin", "Frankfurt"] },
+    { "name": "FedRAMP", "aws_region": "us-east-2", "asn": 402887, "window_start": "2027-01-31T07:00:00Z", "window_end": "2027-01-31T09:00:00Z", "target": "netdiag.use2.us-gov-pure.cloud", "source_metro": ["Columbus", "Chicago"] },
+    { "name": "US West", "aws_region": "us-west-2", "asn": 402886, "window_start": "2027-01-31T10:00:00Z", "window_end": "2027-01-31T12:00:00Z", "target": "netdiag.usw2.pure.cloud", "source_metro": ["Portland", "Seattle"] }
+  ],
+  "settings": {
+    "cadence.baseline.mtr_minutes": 60,
+    "cadence.window.mtr_minutes": 2,
+    "cadence.window.margin_minutes": 60,
+    "cadence.settle.mtr_minutes": 30,
+    "cadence.settle.hours": 24,
+    "bgp.poll.baseline_minutes": 15,
+    "bgp.poll.window_minutes": 1,
+    "bgp.poll.settle_minutes": 5,
+    "detect.baseline.min_share": 0.05,
+    "detect.loss.p95_plus_points": 2,
+    "detect.latency.p95_plus_ratio": 0.2,
+    "detect.incident.group_minutes": 5,
+    "detect.incident.close_quiet_minutes": 10,
+    "targets.learning_hours": 24,
+    "budget.globalping.hourly_cap": 3000
+  }
+}
