@@ -97,16 +97,23 @@ async function readJson<T>(ctx: ModuleContext, key: string): Promise<T | null> {
 type CreateFailure = 'rate_limited' | 'rejected' | 'server_error' | 'outcome_unknown';
 
 /**
+ * 5xx statuses that come from the provider's own origin and mean it did not run the request:
+ * 500 (internal error) and 503 (unavailable). Any other 5xx, notably a gateway or proxy status
+ * (502, 504, 520-524), may be sent after the origin accepted the measurement.
+ */
+const DEFINITE_SERVER_ERRORS: ReadonlySet<number> = new Set([500, 503]);
+
+/**
  * Why a create failed. Only a definite refusal lets the round be POSTed again: a rate limit, a
- * 4xx or a 5xx. A 2xx without an id, a timeout or a network error may mean the provider is
- * running the measurement already.
+ * 4xx, or a 500 or 503. A 2xx without an id, any other 5xx, a timeout or a network error may
+ * mean the provider is running the measurement already.
  */
 function classifyCreateError(e: unknown): CreateFailure {
   if (e instanceof RateLimitedError) return 'rate_limited';
   const status = (e as { status?: unknown } | null)?.status;
   if (typeof status === 'number') {
     if (status >= 400 && status < 500) return 'rejected';
-    if (status >= 500) return 'server_error';
+    if (DEFINITE_SERVER_ERRORS.has(status)) return 'server_error';
   }
   return 'outcome_unknown';
 }
@@ -177,6 +184,7 @@ export async function handleCreate(message: CollectRequested, ctx: ModuleContext
     } catch (e) {
       const kind = classifyCreateError(e);
       if (kind === 'outcome_unknown') {
+        // The marker stays at posting, so a redelivery skips this round too.
         ctx.log.error('collect: create outcome unknown; round skipped, not POSTed again', { id, targetId, error: String(e) });
         continue;
       }

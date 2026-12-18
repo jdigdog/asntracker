@@ -608,16 +608,37 @@ describe('deterministic and transient create errors', () => {
     });
   }
 
-  it('HTTP 500 throws so the queue retries, and the retry may POST', async () => {
-    const h = await harness();
-    await h.tick();
-    const [msg] = h.bus.drain() as CollectRequested[];
-    h.provider.createErrors = [httpError(503)];
-    await expect(handle(msg!, h.ctx)).rejects.toThrow(/503/);
-    await handle(msg!, h.ctx);
-    expect(h.provider.createCalls).toBe(2);
-    expect(h.count('SELECT COUNT(*) n FROM measurements')).toBe(1);
-  });
+  for (const status of [500, 503]) {
+    it(`HTTP ${status} releases the record and throws so the queue retries, and the retry POSTs`, async () => {
+      const h = await harness();
+      await h.tick();
+      const [msg] = h.bus.drain() as CollectRequested[];
+      h.provider.createErrors = [httpError(status)];
+      await expect(handle(msg!, h.ctx)).rejects.toThrow(String(status));
+      const run = await viaQueue(msg!, h.ctx);
+      expect(run).toEqual({ deliveries: 1, acked: true });
+      expect(h.provider.createCalls).toBe(1 + msg!.targetIds.length);
+      expect(h.count('SELECT COUNT(*) n FROM measurements')).toBe(msg!.targetIds.length);
+    });
+  }
+
+  for (const status of [502, 504, 520, 521, 522, 523, 524]) {
+    it(`gateway HTTP ${status} is an unknown outcome: round skipped with an error log, acked, never POSTed again`, async () => {
+      const h = await harness();
+      await h.tick();
+      const [msg] = h.bus.drain() as CollectRequested[];
+      const first = msg!.targetIds[0]!;
+      h.provider.createErrors = [httpError(status)];
+      const run = await viaQueue(msg!, h.ctx);
+      expect(run).toEqual({ deliveries: 1, acked: true });
+      expect(h.log.entries.some((e) => e.level === 'error' && e.message.includes('outcome unknown') && String(e.fields?.error).includes(String(status)))).toBe(true);
+      // A later delivery of the same message (e.g. a duplicate) still does not POST for that target.
+      await handle(msg!, h.ctx);
+      expect(h.provider.createCalls).toBe(msg!.targetIds.length);
+      expect(h.count('SELECT COUNT(*) n FROM measurements WHERE target_id = ?', first)).toBe(0);
+      expect(h.count('SELECT COUNT(*) n FROM measurements')).toBe(msg!.targetIds.length - 1);
+    });
+  }
 });
 
 describe('rate limits without a retry time', () => {
