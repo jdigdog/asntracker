@@ -39,7 +39,7 @@ crons = ["* * * * *"]
 [[env.staging.d1_databases]]
 binding = "DB"
 database_name = "routemon-staging"
-database_id = "248a9f96-9526-4009-8c7e-df59a0a065b9"
+database_id = "4d4d1101-b6ea-4e5c-bf2a-13ea68114a18"
 migrations_dir = "../../packages/contracts/migrations"
 
 [[env.staging.r2_buckets]]
@@ -134,7 +134,7 @@ crons = ["* * * * *"]
 [[env.production.d1_databases]]
 binding = "DB"
 database_name = "routemon-production"
-database_id = "e098fa12-2c16-4a53-9afd-f0a96ac672f8"
+database_id = "668877f2-cab0-45ed-8bbd-f9bbf69d43c7"
 migrations_dir = "../../packages/contracts/migrations"
 
 [[env.production.r2_buckets]]
