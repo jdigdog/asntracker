@@ -208,15 +208,29 @@ export async function handleCreate(message: CollectRequested, ctx: ModuleContext
     };
     // From here on the provider is running it: no failure may lead to another POST.
     const record: CreateRecord = { state: 'accepted', at: iso(now), measurement, selectors, response: created.raw };
+    let recordStored = true;
     try {
       await ctx.raw.put(recordKey, JSON.stringify(record), { measurementId: id, stage: 'create' });
     } catch (e) {
+      recordStored = false;
       ctx.log.error('collect: create record not stored after the provider accepted the measurement', { id, providerRef: created.providerRef, error: String(e) });
     }
     try {
       await ctx.repos.measurements.create(measurement);
     } catch (e) {
-      ctx.log.error('collect: measurement row not stored after the provider accepted it; a redelivery restores it from the create record', {
+      if (recordStored) {
+        // Throw so the queue redelivers: the redelivery restores the row from the accepted
+        // record without POSTing. Targets after this one are created on that redelivery.
+        ctx.log.error('collect: measurement row not stored after the provider accepted it; redelivery restores it from the create record', {
+          id,
+          providerRef: created.providerRef,
+          error: String(e),
+        });
+        throw e;
+      }
+      // Nothing to restore from: the marker is still at posting, so a redelivery would only
+      // skip this round. Go on with the other targets.
+      ctx.log.error('collect: measurement row and create record both lost after the provider accepted it; round skipped', {
         id,
         providerRef: created.providerRef,
         error: String(e),

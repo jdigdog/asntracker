@@ -445,6 +445,29 @@ describe('simulated window day through cron and the queue', () => {
   }, 60_000);
 });
 
+/** max_retries of the collect-requested consumer in wrangler.toml. */
+const QUEUE_MAX_RETRIES = 5;
+
+/**
+ * Delivers one message with queue semantics: a handler that resolves acks it; one that throws
+ * gets it redelivered, up to max_retries times, after which it is dead-lettered. Nothing is
+ * redelivered unless the handler throws.
+ */
+async function viaQueue(message: CollectRequested, ctx: ModuleContext): Promise<{ deliveries: number; acked: boolean }> {
+  const handle = module.handlers!['collect.requested']!;
+  let deliveries = 0;
+  while (deliveries <= QUEUE_MAX_RETRIES) {
+    deliveries += 1;
+    try {
+      await handle(JSON.parse(JSON.stringify(message)) as CollectRequested, ctx);
+      return { deliveries, acked: true };
+    } catch {
+      // retried
+    }
+  }
+  return { deliveries, acked: false };
+}
+
 describe('no second POST once the provider may have accepted a measurement', () => {
   /** One create message for one target, delivered by hand. */
   async function oneCreate(h: Harness): Promise<CollectRequested> {
@@ -454,7 +477,7 @@ describe('no second POST once the provider may have accepted a measurement', () 
   }
   const handle = module.handlers!['collect.requested']!;
 
-  it('measurements.create failing once: the redelivery restores the row from the create record', async () => {
+  it('measurements.create failing once: the handler throws, and the queue redelivery restores the row from the create record', async () => {
     const h = await harness();
     const msg = await oneCreate(h);
     const create = h.ctx.repos.measurements.create.bind(h.ctx.repos.measurements);
@@ -463,12 +486,26 @@ describe('no second POST once the provider may have accepted a measurement', () 
       if (failures-- > 0) throw new Error('D1 unavailable');
       return create(m);
     };
-    await handle(msg, h.ctx);
-    expect(h.count('SELECT COUNT(*) n FROM measurements')).toBe(0);
+    const run = await viaQueue(msg, h.ctx);
+    expect(run.deliveries).toBe(2);
+    expect(run.acked).toBe(true);
     expect(h.log.entries.some((e) => e.level === 'error' && e.fields?.providerRef === 'fake-1')).toBe(true);
-    await handle(msg, h.ctx);
+    expect(h.log.entries.some((e) => e.message.includes('restored from its create record'))).toBe(true);
     expect(h.provider.createCalls).toBe(1);
     expect(h.count(`SELECT COUNT(*) n FROM measurements WHERE provider_ref = 'fake-1'`)).toBe(1);
+    expect(h.count('SELECT COUNT(*) n FROM measurements')).toBe(msg.targetIds.length);
+  });
+
+  it('measurements.create failing on every delivery: retried until dead-lettered, never POSTed again', async () => {
+    const h = await harness();
+    const msg = await oneCreate(h);
+    h.ctx.repos.measurements.create = async () => {
+      throw new Error('D1 unavailable');
+    };
+    const run = await viaQueue(msg, h.ctx);
+    expect(run.acked).toBe(false);
+    expect(run.deliveries).toBe(QUEUE_MAX_RETRIES + 1);
+    expect(h.provider.createCalls).toBe(1);
   });
 
   it('raw.put of the create record failing once after acceptance: no second POST', async () => {
@@ -486,7 +523,24 @@ describe('no second POST once the provider may have accepted a measurement', () 
     expect(h.count('SELECT COUNT(*) n FROM measurements')).toBe(1);
   });
 
-  it('both writes failing after acceptance: the redelivery skips the round instead of POSTing', async () => {
+  it('both writes failing after acceptance: the message is acked (nothing to restore from) and the round is skipped', async () => {
+    const h = await harness();
+    const msg = await oneCreate(h);
+    const put = h.raw.put.bind(h.raw);
+    h.raw.put = async (key, body, meta) => {
+      if (body.includes('"accepted"')) throw new Error('R2 unavailable');
+      return put(key, body, meta);
+    };
+    h.ctx.repos.measurements.create = async () => {
+      throw new Error('D1 unavailable');
+    };
+    const run = await viaQueue(msg, h.ctx);
+    expect(run).toEqual({ deliveries: 1, acked: true });
+    expect(h.provider.createCalls).toBe(1);
+    expect(h.log.entries.some((e) => e.level === 'error' && e.message.includes('both lost'))).toBe(true);
+  });
+
+  it('both writes failing after acceptance: a redelivery skips the round instead of POSTing', async () => {
     const h = await harness();
     const msg = await oneCreate(h);
     const put = h.raw.put.bind(h.raw);
