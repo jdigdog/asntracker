@@ -1,0 +1,89 @@
+import { describe, expect, it } from 'vitest';
+import { computeBaseline, lossThreshold, percentile, rttThreshold } from './baseline';
+import { SOURCE, TARGET, TEST_SETTINGS, baseline, offline, sample, unreachedSample } from './testing';
+
+const paths = new Map([
+  [1, { asHash: 'as-a' }],
+  [2, { asHash: 'as-b' }],
+  [3, { asHash: 'as-rare' }],
+  [4, { asHash: null }],
+]);
+const compute = (samples: ReturnType<typeof sample>[], lossSince: string | null = null) =>
+  computeBaseline({ sourceId: SOURCE, targetId: TARGET, epoch: 0, computedAt: '2027-01-08T00:00:00Z', samples, paths, lossSince }, TEST_SETTINGS);
+
+describe('percentile', () => {
+  it('uses nearest rank', () => {
+    expect(percentile([], 95)).toBeNull();
+    expect(percentile([5], 95)).toBe(5);
+    expect(percentile([1, 2, 3, 4, 5, 6, 7, 8, 9, 10], 50)).toBe(5);
+    expect(percentile([1, 2, 3, 4, 5, 6, 7, 8, 9, 10], 95)).toBe(10);
+    expect(percentile(Array.from({ length: 100 }, (_, i) => i + 1), 95)).toBe(95);
+  });
+});
+
+describe('computeBaseline', () => {
+  it('keeps every as_hash at or above min share, so ECMP paths are all normal', () => {
+    // 19 + 19 + 1 + 1 (no AS) = 40 samples; as-rare has 1/39 < 5%.
+    const samples = [
+      ...Array.from({ length: 19 }, () => sample({ pathId: 1 })),
+      ...Array.from({ length: 19 }, () => sample({ pathId: 2 })),
+      sample({ pathId: 3 }),
+      sample({ pathId: 4 }),
+    ];
+    const b = compute(samples);
+    expect(b.asHashes.map((h) => h.hash)).toEqual(['as-a', 'as-b']);
+    expect(b.sampleCount).toBe(40);
+  });
+
+  it('boundary: a share of exactly min share is kept, just below is dropped', () => {
+    const at = compute([...Array.from({ length: 19 }, () => sample({ pathId: 1 })), sample({ pathId: 3 })]);
+    expect(at.asHashes.find((h) => h.hash === 'as-rare')?.share).toBe(0.05);
+    const below = compute([...Array.from({ length: 20 }, () => sample({ pathId: 1 })), sample({ pathId: 3 })]);
+    expect(below.asHashes.map((h) => h.hash)).toEqual(['as-a']);
+  });
+
+  it('uses reached samples only for paths, loss and RTT; probe failures are never loss', () => {
+    const b = compute([sample({ pathId: 1, lossPct: 0, rttAvgMs: 10 }), unreachedSample({ pathId: 3 }), offline({ pathId: null }), sample({ pathId: 1, lossPct: 0, rttAvgMs: 12 })]);
+    expect(b.asHashes).toEqual([{ hash: 'as-a', share: 1 }]);
+    expect(b.lossPct).toEqual({ p50: 0, p95: 0 });
+    expect(b.rttMs).toEqual({ p50: 10, p95: 12 });
+    expect(b.sampleCount).toBe(3);
+  });
+
+  it('absorbs common last-hop loss into p95', () => {
+    // 30% of samples at 33.3-66.7% last-hop loss.
+    const samples = Array.from({ length: 100 }, (_, i) => sample({ pathId: 1, lossPct: i < 70 ? 0 : i < 85 ? 33.3 : 66.7 }));
+    const b = compute(samples);
+    expect(b.lossPct.p95).toBe(66.7);
+    expect(lossThreshold(b, TEST_SETTINGS)).toBe(68.7);
+  });
+
+  it('leaves coarse loss readings before detect.loss.baseline_since out of the loss percentiles only', () => {
+    const coarse = Array.from({ length: 10 }, (_, i) => sample({ pathId: 1, lossPct: 66.7, rttAvgMs: 10, measuredAt: `2026-12-18T2${i % 4}:00:30Z` }));
+    const fine = Array.from({ length: 10 }, () => sample({ pathId: 1, lossPct: 0, rttAvgMs: 10, measuredAt: '2026-12-19T12:00:30Z' }));
+    expect(compute([...coarse, ...fine]).lossPct.p95).toBe(66.7);
+    const cut = compute([...coarse, ...fine], '2026-12-19T00:00:00Z');
+    expect(cut.lossPct.p95).toBe(0);
+    expect(cut.sampleCount).toBe(20);
+    expect(cut.asHashes).toEqual([{ hash: 'as-a', share: 1 }]);
+  });
+
+  it('gives null percentiles and no paths without reached samples', () => {
+    const b = compute([unreachedSample(), offline()]);
+    expect(b.asHashes).toEqual([]);
+    expect(b.lossPct).toEqual({ p50: null, p95: null });
+    expect(lossThreshold(b, TEST_SETTINGS)).toBeNull();
+    expect(rttThreshold(b, TEST_SETTINGS)).toBeNull();
+  });
+});
+
+describe('thresholds', () => {
+  it('come from settings', () => {
+    const b = baseline({ lossPct: { p50: 0, p95: 1.5 }, rttMs: { p50: 9, p95: 10 } });
+    expect(lossThreshold(b, TEST_SETTINGS)).toBe(3.5);
+    expect(rttThreshold(b, TEST_SETTINGS)).toBe(12);
+    expect(lossThreshold(b, { ...TEST_SETTINGS, 'detect.loss.p95_plus_points': 5 })).toBe(6.5);
+    expect(rttThreshold(b, { ...TEST_SETTINGS, 'detect.latency.p95_plus_ratio': 0.5 })).toBe(15);
+    expect(lossThreshold(null, TEST_SETTINGS)).toBeNull();
+  });
+});
