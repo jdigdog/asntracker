@@ -1,10 +1,414 @@
-import { MODULE_NAMES } from '@routemon/contracts';
-import { describe, expect, it } from 'vitest';
-import { module } from './index';
+import { MODULE_NAMES, type IncidentSummary, type ModuleContext, type RouteSpec } from '@routemon/contracts';
+import { WINDOW_SCENARIO, loadJson } from '@routemon/contracts/fixtures';
+import { createTestContext, createTestDb, fixedClock } from '@routemon/contracts/testing';
+import { createRepositories, createSettingsReader, loadSeed } from '@routemon/storage';
+import { beforeAll, describe, expect, it } from 'vitest';
+import { ADMIN_EMAILS_KEY, PUBLIC_READ_KEY } from './access';
+import { READ_ROUTES, createApiModule, module } from './index';
+import { CAPS } from './reads';
+import {
+  ADMIN,
+  AUD,
+  TEAM_DOMAIN,
+  VIEWER,
+  call,
+  countingDb,
+  generateKeys,
+  localVerifier,
+  seedScenario,
+  signToken,
+  type ExpectedEvent,
+  type Scenario,
+  type SeededIds,
+  type TestKeys,
+} from './testing';
 
-describe('api module skeleton', () => {
-  it('registers under its own name and imports only contracts', () => {
+const scenario = loadJson<Scenario>(`${WINDOW_SCENARIO}/scenario.json`);
+const expectedEvents = loadJson<{ events: ExpectedEvent[] }>(`${WINDOW_SCENARIO}/expected-events.json`).events;
+const expectedIncidents = loadJson<{ incidents: { anchorType: string; summary: IncidentSummary }[] }>(
+  `${WINDOW_SCENARIO}/expected-incidents.json`,
+).incidents;
+
+const NOW = '2027-01-11T00:00:00Z';
+
+let keys: TestKeys;
+let otherKeys: TestKeys;
+beforeAll(async () => {
+  keys = await generateKeys('kid-1');
+  otherKeys = await generateKeys('kid-1');
+});
+
+interface Harness {
+  ctx: ModuleContext;
+  db: ReturnType<typeof countingDb>;
+  ids: SeededIds;
+  api: ReturnType<typeof createApiModule>;
+  verifier: ReturnType<typeof localVerifier>;
+  viewer: string;
+  admin: string;
+  get(path: string, token?: string | null): ReturnType<typeof call>;
+}
+
+async function harness(now = NOW): Promise<Harness> {
+  const db = countingDb(createTestDb());
+  const repos = createRepositories(db);
+  const ids = await seedScenario(repos, scenario, { events: expectedEvents, incidents: expectedIncidents }, loadSeed);
+  await repos.targets.setState(ids.targetId, 'active', '2027-01-08T16:00:00Z');
+  await repos.settings.set(ADMIN_EMAILS_KEY, [ADMIN], 'test', now);
+  const ctx = createTestContext({
+    repos,
+    settings: createSettingsReader(repos.settings),
+    clock: fixedClock(now),
+    config: { environment: 'test', accessTeamDomain: TEAM_DOMAIN, accessAud: AUD },
+  });
+  const verifier = localVerifier(() => [keys.jwk]);
+  const api = createApiModule({ verifier });
+  const nowMs = Date.parse(now);
+  const viewer = await signToken(keys, { email: VIEWER, nowMs });
+  const admin = await signToken(keys, { email: ADMIN, nowMs });
+  db.reset();
+  return { ctx, db, ids, api, verifier, viewer, admin, get: (path, token = viewer) => call(api, ctx, 'GET', path, { token }) };
+}
+
+/** Validates a body against the route spec's schema for the status. */
+function conforms(spec: RouteSpec, status: number, body: unknown) {
+  const r = spec.responses[status];
+  expect(r, `${spec.operationId} documents status ${status}`).toBeDefined();
+  const parsed = r!.schema.safeParse(body);
+  expect(parsed.success, `${spec.operationId} ${status}: ${parsed.success ? '' : JSON.stringify(parsed.error.issues.slice(0, 3))}`).toBe(true);
+}
+
+const spec = (operationId: string) => READ_ROUTES.find((r) => r.operationId === operationId)!;
+const q = (o: Record<string, string>) => '?' + new URLSearchParams(o).toString();
+
+describe('api module', () => {
+  it('registers under its own name', () => {
     expect(module.name).toBe('api');
     expect(MODULE_NAMES).toContain(module.name);
+  });
+
+  it('serves every non-admin route of the contract table', () => {
+    expect(READ_ROUTES.map((r) => r.operationId).sort()).toEqual(
+      [
+        'getAsPaths',
+        'getCampaign',
+        'getEventPaths',
+        'getHealth',
+        'getIncident',
+        'getMe',
+        'getMesh',
+        'getRegionReport',
+        'getRegionTimeline',
+        'getSamplePath',
+        'listCampaigns',
+        'listIncidents',
+      ].sort(),
+    );
+  });
+
+  it('leaves admin and unknown paths to other modules', async () => {
+    const h = await harness();
+    expect((await h.get('/api/admin/targets')).response).toBeNull();
+    expect((await h.get('/api/ask')).response).toBeNull();
+  });
+});
+
+describe('contract tests: every read route against a fixture-seeded D1', () => {
+  const covered = new Set<string>();
+  const check = async (h: Harness, operationId: string, path: string, status = 200) => {
+    const res = await h.get(path);
+    expect(res.status, `${operationId} ${path}: ${JSON.stringify(res.body)}`).toBe(status);
+    conforms(spec(operationId), status, res.body);
+    covered.add(operationId);
+    return res.body;
+  };
+
+  it('health and me', async () => {
+    const h = await harness();
+    const health = await check(h, 'getHealth', '/api/health');
+    expect(health).toMatchObject({ status: 'ok', environment: 'test', at: NOW.replace('Z', '.000Z') });
+    expect(await check(h, 'getMe', '/api/me')).toEqual({ user: VIEWER, role: 'viewer' });
+    expect((await h.get('/api/me', h.admin)).body).toEqual({ user: ADMIN, role: 'admin' });
+  });
+
+  it('campaigns', async () => {
+    const h = await harness();
+    const list = await check(h, 'listCampaigns', '/api/campaigns');
+    expect(list.items.map((c: { id: string }) => c.id)).toEqual([h.ids.campaignId]);
+    const detail = await check(h, 'getCampaign', `/api/campaigns/${encodeURIComponent(h.ids.campaignId)}`);
+    expect(detail.regions).toHaveLength(3);
+    const missing = await h.get('/api/campaigns/nope');
+    expect(missing.status).toBe(404);
+    conforms(spec('getCampaign'), 404, missing.body);
+  });
+
+  it('mesh state at an instant', async () => {
+    const h = await harness();
+    const at = (t: string) => `/api/mesh${q({ campaignId: h.ids.campaignId, at: t })}`;
+    const before = await check(h, 'getMesh', at('2027-01-09T16:30:00Z'));
+    expect(before.sources).toHaveLength(3);
+    expect(before.targets).toHaveLength(1);
+    expect(before.cells).toHaveLength(3);
+    expect(before.cells.every((c: { state: string }) => c.state === 'unchanged')).toBe(true);
+
+    const state = async (t: string) =>
+      Object.fromEntries(((await h.get(at(t))).body.cells as { sourceId: string; state: string }[]).map((c) => [c.sourceId.split(':').pop(), c.state]));
+    expect((await state('2027-01-09T17:04:45Z'))['metro-a']).toBe('degraded');
+    const after = await state('2027-01-09T17:30:00Z');
+    expect(after['metro-a']).toBe('path_shifted');
+    expect(after['metro-c']).toBe('path_shifted');
+    expect((await state('2027-01-09T17:41:00Z'))['metro-c']).toBe('unreachable');
+
+    // A learning target shows learning; a bad campaign answers 404; a bad instant 400.
+    await h.ctx.repos.targets.setState(h.ids.targetId, 'learning', NOW);
+    expect(Object.values(await state('2027-01-09T17:30:00Z'))).toEqual(['learning', 'learning', 'learning']);
+    expect((await h.get(`/api/mesh${q({ campaignId: 'nope' })}`)).status).toBe(404);
+    const bad = await h.get(`/api/mesh${q({ campaignId: h.ids.campaignId, at: 'yesterday' })}`);
+    expect(bad.status).toBe(400);
+    conforms(spec('getMesh'), 400, bad.body);
+    expect((await h.get('/api/mesh')).status).toBe(400);
+  });
+
+  it('region timeline: BGP lane, source lanes, events, resolutions and caps', async () => {
+    const h = await harness();
+    const path = (o: Record<string, string>) => `/api/regions/${encodeURIComponent(h.ids.regionId)}/timeline${q(o)}`;
+    const raw = await check(h, 'getRegionTimeline', path({ from: '2027-01-09T16:00:00Z', to: '2027-01-09T20:00:00Z' }));
+    expect(raw.resolution).toBe('raw');
+    expect(raw.window).toEqual({ start: '2027-01-09T17:00:00Z', end: '2027-01-09T19:00:00Z' });
+    expect(raw.sourceLanes).toHaveLength(3);
+    expect(raw.bgpLane.states.length).toBeGreaterThan(0);
+    expect(raw.bgpLane.updateBuckets.length).toBeGreaterThan(0);
+    expect(raw.events.map((e: { type: string }) => e.type)).toContain('ORIGIN_CHANGE');
+    expect(raw.truncated).toBe(false);
+    const laneA = raw.sourceLanes.find((l: { sourceId: string }) => l.sourceId.endsWith('metro-a'));
+    expect(new Set(laneA.points.map((p: { asHash: string }) => p.asHash)).size).toBe(2);
+    // Gap between the last hourly baseline sample and the first window sample is not a gap.
+    expect(laneA.gaps).toEqual([]);
+
+    const hourly = (await h.get(path({ from: '2027-01-09T16:00:00Z', to: '2027-01-09T20:00:00Z', resolution: '1h' }))).body;
+    expect(hourly.resolution).toBe('1h');
+    const hourlyA = hourly.sourceLanes.find((l: { sourceId: string }) => l.sourceId.endsWith('metro-a'));
+    expect(hourlyA.points.length).toBeLessThan(laneA.points.length);
+    expect(hourlyA.points.length).toBeLessThanOrEqual(5);
+    // The worst sample represents its bucket: the lossy one in the 17:00 hour.
+    expect(Math.max(...hourlyA.points.map((p: { lossPct: number | null }) => p.lossPct ?? 0))).toBeGreaterThan(30);
+
+    const tooLong = await h.get(path({ from: '2027-01-01T00:00:00Z', to: '2027-01-09T20:00:00Z' }));
+    expect(tooLong.status).toBe(400);
+    expect(tooLong.body.error.code).toBe('range_too_large');
+    conforms(spec('getRegionTimeline'), 400, tooLong.body);
+    expect((await h.get(path({ from: '2027-01-09T20:00:00Z', to: '2027-01-09T16:00:00Z' }))).status).toBe(400);
+    expect((await h.get(path({ from: '2027-01-09T16:00:00Z' }))).status).toBe(400);
+    expect((await h.get(`/api/regions/nope/timeline${q({ from: '2027-01-09T16:00:00Z', to: '2027-01-09T20:00:00Z' })}`)).status).toBe(404);
+  });
+
+  it('serves ranges over 30 days at hourly resolution', async () => {
+    const h = await harness();
+    await h.ctx.repos.settings.set('api.max_range_hours', 2000, 'test', NOW);
+    const res = await h.get(
+      `/api/regions/${encodeURIComponent(h.ids.regionId)}/timeline${q({ from: '2026-12-01T00:00:00Z', to: '2027-01-10T00:00:00Z', resolution: 'raw' })}`,
+    );
+    expect(res.status).toBe(200);
+    expect(res.body.resolution).toBe('1h');
+    for (const lane of res.body.sourceLanes) {
+      const hours = lane.points.map((p: { t: string }) => p.t.slice(0, 13));
+      expect(new Set(hours).size).toBe(hours.length);
+    }
+  });
+
+  it('sample path detail', async () => {
+    const h = await harness();
+    const id = h.ids.sampleIds.get('A@2027-01-09T17:04:00Z')!;
+    const body = await check(h, 'getSamplePath', `/api/samples/${id}/path`);
+    expect(body.sample.id).toBe(id);
+    expect(body.path.hops.length).toBeGreaterThan(0);
+    expect((await h.get('/api/samples/999999/path')).status).toBe(404);
+    expect((await h.get('/api/samples/abc/path')).status).toBe(404);
+  });
+
+  it('before-and-after path pair for an event', async () => {
+    const h = await harness();
+    const shift = h.ids.eventIds.find((id) => id.endsWith('as_path_shift'))!;
+    const body = await check(h, 'getEventPaths', `/api/events/${shift}/paths`);
+    expect(body.before).not.toBeNull();
+    expect(body.after).not.toBeNull();
+    expect(body.diff.addedAsns.length + body.diff.removedAsns.length).toBeGreaterThan(0);
+    expect(body.diff.blocksAfter.flatMap((b: { ttls: number[] }) => b.ttls).length).toBeLessThanOrEqual(body.after.hops.length);
+    const bgp = h.ids.eventIds.find((id) => id.endsWith('origin_change'))!;
+    const none = (await h.get(`/api/events/${bgp}/paths`)).body;
+    expect(none).toMatchObject({ before: null, after: null, diff: { blocksBefore: [], addedAsns: [] } });
+    expect((await h.get('/api/events/nope/paths')).status).toBe(404);
+  });
+
+  it('AS_PATH Sankey for a prefix', async () => {
+    const h = await harness();
+    const prefix = scenario.watchedPrefixes[0]!.prefix;
+    const body = await check(h, 'getAsPaths', `/api/bgp/as-paths${q({ prefix, from: '2027-01-09T16:00:00Z', to: '2027-01-09T18:00:00Z' })}`);
+    expect(body.nodes.length).toBeGreaterThan(1);
+    expect(body.links.length).toBeGreaterThan(0);
+    const ids = new Set(body.nodes.map((n: { id: string }) => n.id));
+    for (const l of body.links) expect(ids.has(l.source) && ids.has(l.target)).toBe(true);
+    expect((await h.get(`/api/bgp/as-paths${q({ prefix: 'not-a-prefix', from: '2027-01-09T16:00:00Z', to: '2027-01-09T18:00:00Z' })}`)).status).toBe(400);
+  });
+
+  it('incidents list, paginated and filtered', async () => {
+    const h = await harness();
+    const all = await check(h, 'listIncidents', '/api/incidents');
+    expect(all.items.map((i: { id: string }) => i.id)).toEqual(['inc-2', 'inc-1']);
+    const p1 = (await h.get(`/api/incidents${q({ limit: '1' })}`)).body;
+    expect(p1.items).toHaveLength(1);
+    expect(p1.nextCursor).not.toBeNull();
+    const p2 = (await h.get(`/api/incidents${q({ limit: '1', cursor: p1.nextCursor })}`)).body;
+    expect(p2.items.map((i: { id: string }) => i.id)).toEqual(['inc-1']);
+    expect(p2.nextCursor).toBeNull();
+    expect((await h.get(`/api/incidents${q({ status: 'open' })}`)).body.items).toEqual([]);
+    expect((await h.get(`/api/incidents${q({ regionId: h.ids.regionId, from: '2027-01-09T17:30:00Z' })}`)).body.items).toHaveLength(1);
+    expect((await h.get(`/api/incidents${q({ cursor: 'garbage' })}`)).status).toBe(400);
+    expect((await h.get(`/api/incidents${q({ limit: '0' })}`)).status).toBe(400);
+    // The page size is capped by api.max_page_size.
+    await h.ctx.repos.settings.set('api.max_page_size', 1, 'test', NOW);
+    expect((await h.get(`/api/incidents${q({ limit: '500' })}`)).body.items).toHaveLength(1);
+  });
+
+  it('incident with its events', async () => {
+    const h = await harness();
+    const body = await check(h, 'getIncident', '/api/incidents/inc-1');
+    expect(body.incident.status).toBe('closed');
+    expect(body.events.length).toBe(Object.values(expectedIncidents[0]!.summary.eventCounts).reduce((a, b) => a + b!, 0));
+    expect((await h.get('/api/incidents/nope')).status).toBe(404);
+  });
+
+  it('post-window report data', async () => {
+    const h = await harness();
+    const body = await check(h, 'getRegionReport', `/api/regions/${encodeURIComponent(h.ids.regionId)}/report`);
+    expect(body.prefixes).toEqual([{ prefix: scenario.watchedPrefixes[0]!.prefix, flipAt: '2027-01-09T17:03:00Z', fullVisibilityAt: expect.any(String) }]);
+    expect(body.impactedSources.map((s: { sourceId: string }) => s.sourceId.split(':').pop()).sort()).toEqual(['metro-a', 'metro-b', 'metro-c']);
+    const c = body.impactedSources.find((s: { sourceId: string }) => s.sourceId.endsWith('metro-c'));
+    expect(c.eventTypes.sort()).toEqual(['AS_PATH_SHIFT', 'UNREACHABLE']);
+    expect(c.peakLossPct).toBe(100);
+    expect(body.incidents.map((i: { id: string }) => i.id)).toEqual(['inc-1', 'inc-2']);
+    expect(body.complete).toBe(true);
+
+    const during = await harness('2027-01-09T18:00:00Z');
+    expect((await during.get(`/api/regions/${encodeURIComponent(during.ids.regionId)}/report`)).body.complete).toBe(false);
+    expect((await h.get('/api/regions/nope/report')).status).toBe(404);
+  });
+
+  it('covered every read route', () => {
+    expect([...covered].sort()).toEqual(READ_ROUTES.map((r) => r.operationId).sort());
+  });
+});
+
+describe('Access check', () => {
+  it('refuses requests without a valid token on every read route', async () => {
+    const h = await harness();
+    for (const r of READ_ROUTES) {
+      const path = r.path.replace(/\{(\w+)\}/g, (_, n: string) => (n === 'sampleId' ? '1' : 'x'));
+      const res = await h.get(path, null);
+      expect(res.status, r.operationId).toBe(401);
+      expect(res.body.error.code).toBe('unauthenticated');
+    }
+  });
+
+  it('checks signature, audience, issuer, expiry and algorithm', async () => {
+    const h = await harness();
+    const nowMs = Date.parse(NOW);
+    const bad = {
+      'wrong audience': await signToken(keys, { nowMs, aud: 'other-aud' }),
+      'wrong issuer': await signToken(keys, { nowMs, iss: 'https://evil.example.net' }),
+      expired: await signToken(keys, { nowMs, expiresIn: -120 }),
+      'other key, same kid': await signToken(otherKeys, { nowMs }),
+      'unknown kid': await signToken(keys, { nowMs, kid: 'kid-unknown' }),
+      'no user': await signToken(keys, { nowMs, email: null }),
+      'not a jwt': 'abc.def',
+      'alg none': (await signToken(keys, { nowMs })).replace(/^[^.]+/, btoa(JSON.stringify({ alg: 'none', kid: 'kid-1' })).replace(/=+$/, '')),
+    };
+    for (const [label, token] of Object.entries(bad)) {
+      const res = await h.get('/api/me', token);
+      expect(res.status, label).toBe(401);
+    }
+    expect((await h.get('/api/me', await signToken(keys, { nowMs, aud: ['x', AUD] }))).status).toBe(200);
+    expect((await h.get('/api/me', await signToken(keys, { nowMs, email: null, commonName: 'svc.example' }))).body).toEqual({
+      user: 'svc.example',
+      role: 'viewer',
+    });
+  });
+
+  it('caches the signing keys and fetches from the team domain', async () => {
+    const h = await harness();
+    for (let i = 0; i < 3; i++) expect((await h.get('/api/me')).status).toBe(200);
+    expect(h.verifier.fetches).toEqual([`https://${TEAM_DOMAIN}/cdn-cgi/access/certs`]);
+  });
+
+  it('refuses everything when Access is not configured', async () => {
+    const h = await harness();
+    const ctx = { ...h.ctx, config: { ...h.ctx.config, accessAud: '' } };
+    expect((await call(h.api, ctx, 'GET', '/api/me', { token: h.viewer })).status).toBe(401);
+  });
+
+  it('decides the admin role from access.admin_emails, case-insensitively, and denies when absent', async () => {
+    const h = await harness();
+    const upper = await signToken(keys, { email: ADMIN.toUpperCase(), nowMs: Date.parse(NOW) });
+    expect((await h.get('/api/me', upper)).body.role).toBe('admin');
+    await h.ctx.repos.settings.set(ADMIN_EMAILS_KEY, 'not-a-list', 'test', NOW);
+    expect((await h.get('/api/me', h.admin)).body.role).toBe('viewer');
+  });
+
+  it('opens read routes to anonymous viewers when access.public_read is true', async () => {
+    const h = await harness();
+    await h.ctx.repos.settings.set(PUBLIC_READ_KEY, true, 'test', NOW);
+    expect((await h.get('/api/me', null)).body).toEqual({ user: 'anonymous', role: 'viewer' });
+    expect((await h.get('/api/me', 'garbage')).body).toEqual({ user: 'anonymous', role: 'viewer' });
+    expect((await h.get('/api/me', h.admin)).body).toEqual({ user: ADMIN, role: 'admin' });
+    expect((await h.get(`/api/incidents`, null)).status).toBe(200);
+  });
+
+  it('hides admin notes and override reasons from anonymous readers of the mesh', async () => {
+    const h = await harness();
+    await h.ctx.repos.settings.set(PUBLIC_READ_KEY, true, 'test', NOW);
+    const t = (await h.ctx.repos.targets.list({ campaignId: h.ids.campaignId })).items[0]!;
+    await h.ctx.repos.targets.update(t.id, { notes: 'internal note', overrideReason: 'vendor ticket 123' });
+    const path = `/api/mesh${q({ campaignId: h.ids.campaignId, at: '2027-01-09T17:30:00Z' })}`;
+    const anon = (await h.get(path, null)).body;
+    expect(anon.targets.every((x: { notes: unknown; overrideReason: unknown }) => x.notes === null && x.overrideReason === null)).toBe(true);
+    const signedIn = (await h.get(path, h.admin)).body;
+    expect(signedIn.targets.find((x: { id: string }) => x.id === t.id)).toMatchObject({ notes: 'internal note', overrideReason: 'vendor ticket 123' });
+  });
+
+  it('leaves a malformed percent escape unmatched (the runtime answers 404) instead of throwing', async () => {
+    const h = await harness();
+    // Status 0: the module declined the request, so the runtime's 404 applies.
+    expect((await h.get('/api/incidents/%E0%A4%A', h.admin)).status).toBe(0);
+  });
+});
+
+describe('D1 query budget', () => {
+  it('timeline and mesh stay far below the per-invocation limit', async () => {
+    const h = await harness();
+    await h.get(`/api/regions/${encodeURIComponent(h.ids.regionId)}/timeline${q({ from: '2027-01-08T00:00:00Z', to: '2027-01-10T00:00:00Z' })}`);
+    const timeline = h.db.count;
+    h.db.reset();
+    await h.get(`/api/mesh${q({ campaignId: h.ids.campaignId, at: '2027-01-09T17:30:00Z' })}`);
+    const mesh = h.db.count;
+    h.db.reset();
+    await h.get(`/api/regions/${encodeURIComponent(h.ids.regionId)}/report`);
+    const reportCount = h.db.count;
+    expect(timeline).toBeLessThanOrEqual(1 + 1 + CAPS.timelineSamplePages + CAPS.timelineStatePages + 2 + CAPS.eventPages + 1);
+    expect(mesh).toBeLessThanOrEqual(10 + 2 * CAPS.eventPages);
+    expect(reportCount).toBeLessThanOrEqual(3 + CAPS.reportStatePages + CAPS.reportIncidentPages);
+  });
+
+  it('stops at the sample page cap and reports truncation', async () => {
+    const h = await harness();
+    const real = h.ctx.repos.samples.listForRegion.bind(h.ctx.repos.samples);
+    let calls = 0;
+    h.ctx.repos.samples.listForRegion = async (regionId, range, page) => {
+      calls += 1;
+      const p = await real(regionId, range, { ...page, limit: 2 });
+      return p;
+    };
+    const res = await h.get(`/api/regions/${encodeURIComponent(h.ids.regionId)}/timeline${q({ from: '2027-01-08T00:00:00Z', to: '2027-01-10T00:00:00Z' })}`);
+    expect(calls).toBe(CAPS.timelineSamplePages);
+    expect(res.body.truncated).toBe(true);
   });
 });
