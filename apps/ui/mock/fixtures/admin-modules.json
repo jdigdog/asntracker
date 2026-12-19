@@ -1,0 +1,228 @@
+{
+  "$comment": "Snapshot of GET /api/admin/_modules as the real admin module serves it: TARGETS_DEFINITION from apps/worker/src/modules/admin/targets.ts at main b90a762 (PR #7), serialised with JSON.stringify. Regenerate when that definition changes; drop once contracts publishes the real definition in examples.",
+  "modules": [
+    {
+      "name": "targets",
+      "title": "Targets",
+      "table": "targets",
+      "primaryKey": "id",
+      "idStrategy": "client",
+      "fields": [
+        {
+          "name": "id",
+          "column": "id",
+          "type": "string",
+          "label": "Id",
+          "readOnly": true,
+          "required": true,
+          "filterable": false,
+          "listed": false
+        },
+        {
+          "name": "host",
+          "column": "host",
+          "type": "string",
+          "label": "Hostname or IP",
+          "required": true,
+          "readOnly": false,
+          "listed": true,
+          "filterable": true
+        },
+        {
+          "name": "regionId",
+          "column": "region_id",
+          "type": "reference",
+          "label": "Region",
+          "required": true,
+          "readOnly": false,
+          "listed": true,
+          "filterable": true,
+          "references": "regions"
+        },
+        {
+          "name": "campaignId",
+          "column": "campaign_id",
+          "type": "reference",
+          "label": "Campaign",
+          "readOnly": true,
+          "required": true,
+          "filterable": true,
+          "listed": false,
+          "references": "campaigns"
+        },
+        {
+          "name": "probeType",
+          "column": "probe_type",
+          "type": "enum",
+          "label": "Probe",
+          "required": true,
+          "readOnly": false,
+          "listed": false,
+          "filterable": false,
+          "options": [
+            "mtr",
+            "ping"
+          ],
+          "help": "Defaults to the campaign's default probe."
+        },
+        {
+          "name": "protocol",
+          "column": "protocol",
+          "type": "enum",
+          "label": "Protocol",
+          "required": true,
+          "readOnly": false,
+          "listed": true,
+          "filterable": true,
+          "options": [
+            "TCP",
+            "UDP",
+            "ICMP"
+          ],
+          "default": "TCP",
+          "help": "Defaults to the campaign's default probe."
+        },
+        {
+          "name": "port",
+          "column": "port",
+          "type": "integer",
+          "label": "Port",
+          "required": false,
+          "readOnly": false,
+          "listed": true,
+          "filterable": false,
+          "default": 3478,
+          "help": "Required for TCP and UDP; empty for ICMP."
+        },
+        {
+          "name": "enabled",
+          "column": "enabled",
+          "type": "boolean",
+          "label": "Enabled",
+          "required": true,
+          "readOnly": false,
+          "listed": true,
+          "filterable": true,
+          "default": true
+        },
+        {
+          "name": "state",
+          "column": "state",
+          "type": "enum",
+          "label": "State",
+          "readOnly": true,
+          "required": true,
+          "filterable": true,
+          "listed": true,
+          "options": [
+            "learning",
+            "active",
+            "retired"
+          ]
+        },
+        {
+          "name": "label",
+          "column": "label",
+          "type": "string",
+          "label": "Label",
+          "required": false,
+          "readOnly": false,
+          "listed": true,
+          "filterable": false
+        },
+        {
+          "name": "notes",
+          "column": "notes",
+          "type": "text",
+          "label": "Notes",
+          "required": false,
+          "readOnly": false,
+          "listed": false,
+          "filterable": false
+        },
+        {
+          "name": "overrideReason",
+          "column": "override_reason",
+          "type": "string",
+          "label": "Override reason",
+          "required": false,
+          "readOnly": false,
+          "listed": false,
+          "filterable": false,
+          "help": "Required when the host's address lies outside the campaign's published ranges."
+        },
+        {
+          "name": "baselineEpoch",
+          "column": "baseline_epoch",
+          "type": "integer",
+          "label": "Baseline epoch",
+          "readOnly": true,
+          "required": true,
+          "filterable": false,
+          "listed": false
+        },
+        {
+          "name": "stateChangedAt",
+          "column": "state_changed_at",
+          "type": "timestamp",
+          "label": "State changed",
+          "readOnly": true,
+          "required": true,
+          "filterable": false,
+          "listed": false
+        },
+        {
+          "name": "createdAt",
+          "column": "created_at",
+          "type": "timestamp",
+          "label": "Created",
+          "readOnly": true,
+          "required": true,
+          "filterable": false,
+          "listed": false
+        },
+        {
+          "name": "updatedAt",
+          "column": "updated_at",
+          "type": "timestamp",
+          "label": "Updated",
+          "readOnly": true,
+          "required": true,
+          "filterable": false,
+          "listed": true
+        }
+      ],
+      "deletePolicy": {
+        "kind": "retire-if-referenced",
+        "stateField": "state",
+        "retiredValue": "retired",
+        "referencedBy": [
+          {
+            "table": "samples",
+            "column": "target_id"
+          },
+          {
+            "table": "measurements",
+            "column": "target_id"
+          },
+          {
+            "table": "events",
+            "column": "target_id"
+          },
+          {
+            "table": "baselines",
+            "column": "target_id"
+          }
+        ]
+      },
+      "sort": {
+        "field": "host",
+        "direction": "asc"
+      },
+      "exportLimit": 10000,
+      "actions": [
+        "test"
+      ]
+    }
+  ]
+}
