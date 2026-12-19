@@ -1,7 +1,8 @@
-import { ROUTES, type RouteSpec } from '@routemon/contracts';
+import { ROUTES, type ResourceDefinition, type RouteSpec } from '@routemon/contracts';
 import { describe, expect, inject, it } from 'vitest';
-import { buildMockData } from '../mock/dataset';
+import { buildMockData, REAL_ADMIN_MODULES } from '../mock/dataset';
 import { createMockServer } from '../mock/server';
+import { extraModule } from './helpers';
 
 /*
  * The mock server is generated from the route table: every route answers, and every answer
@@ -86,5 +87,73 @@ describe('mock server', () => {
       for (const c of (res.body as { cells: { state: string }[] }).cells) seen.add(c.state);
     }
     expect([...seen].sort()).toEqual(['degraded', 'learning', 'no_data', 'path_shifted', 'unchanged', 'unreachable']);
+  });
+});
+
+describe('mock admin matches the real admin module', () => {
+  const fresh = () => {
+    const data = buildMockData(inject('scenarios'));
+    return { data, server: createMockServer(data) };
+  };
+
+  it('serves the real targets definition from _modules (snapshot of the worker definition)', async () => {
+    const { server } = fresh();
+    const res = await server.handle({ method: 'GET', url: '/api/admin/_modules' });
+    const targets = (res.body as { modules: ResourceDefinition[] }).modules.find((m) => m.name === 'targets')!;
+    expect(targets.idStrategy).toBe('client');
+    expect(targets.fields).toHaveLength(16);
+    expect(targets.fields.map((f) => f.name)).toEqual(expect.arrayContaining(['probeType', 'overrideReason', 'baselineEpoch']));
+    expect(REAL_ADMIN_MODULES[0]).toEqual(targets);
+  });
+
+  it('creates a target without probeType (the server fills it) and reads a flat overrideReason', async () => {
+    const { data, server } = fresh();
+    const region = data.regions[0]!;
+    const inRange = await server.handle({ method: 'POST', url: '/api/admin/targets', body: { host: 'Fresh.Example.net', regionId: region.id } });
+    expect(inRange.status).toBe(201);
+    expect(inRange.body).toMatchObject({ host: 'fresh.example.net', probeType: data.campaigns[0]!.defaultProbe.type, overrideReason: null });
+    const refused = await server.handle({ method: 'POST', url: '/api/admin/targets', body: { host: '198.51.100.9', regionId: region.id } });
+    expect(refused.status).toBe(422);
+    const short = await server.handle({ method: 'POST', url: '/api/admin/targets', body: { host: '198.51.100.9', regionId: region.id, overrideReason: 'no' } });
+    expect(short.status).toBe(422);
+    const ok = await server.handle({ method: 'POST', url: '/api/admin/targets', body: { host: '198.51.100.9', regionId: region.id, overrideReason: 'lab host' } });
+    expect(ok).toMatchObject({ status: 201, body: { overrideReason: 'lab host' } });
+    const icmpWithPort = await server.handle({ method: 'POST', url: '/api/admin/targets', body: { host: 'x.example.net', regionId: region.id, protocol: 'ICMP', port: 3478 } });
+    expect(icmpWithPort.status).toBe(422);
+  });
+
+  it('list takes filterable fields as exact-match query parameters, like listRows', async () => {
+    const { data, server } = fresh();
+    const get = (qs: string) => server.handle({ method: 'GET', url: `/api/admin/targets?${qs}` });
+    const learning = (await get('state=learning')).body as { items: { state: string }[] };
+    expect(learning.items.length).toBeGreaterThan(0);
+    expect(learning.items.every((t) => t.state === 'learning')).toBe(true);
+    const host = data.targets[0]!.host;
+    expect(((await get(`host=${host}`)).body as { items: unknown[] }).items).toHaveLength(data.targets.filter((t) => t.host === host).length);
+    expect(((await get(`host=${host.slice(0, 4)}`)).body as { items: unknown[] }).items).toHaveLength(0);
+    // Not filterable (port) is ignored; an invalid value for a filterable field is refused.
+    expect(((await get('port=1')).body as { items: unknown[] }).items).toHaveLength(data.targets.length);
+    expect((await get('enabled=maybe')).status).toBe(400);
+    expect((await get('state=gone')).status).toBe(400);
+  });
+
+  it('audit log applies the action filter after paging, so a page can be empty with a cursor', async () => {
+    const { data, server } = fresh();
+    data.settings.find((s) => s.key === 'api.max_page_size')!.value = 2;
+    for (let i = 0; i < 4; i++) await server.handle({ method: 'PATCH', url: `/api/admin/targets/${encodeURIComponent(data.targets[0]!.id)}`, body: { label: `l${i}` } });
+    const first = (await server.handle({ method: 'GET', url: '/api/admin/audit-log?action=import' })).body as { items: unknown[]; nextCursor: string | null };
+    expect(first.items).toHaveLength(0);
+    expect(first.nextCursor).not.toBeNull();
+  });
+
+  it('generic create and update refuse keys that are not writable fields (strict, like createSchemaFor)', async () => {
+    const data = buildMockData(inject('scenarios'), { extraModules: [extraModule()] });
+    const server = createMockServer(data);
+    const bad = await server.handle({ method: 'POST', url: '/api/admin/maintenance-notes', body: { title: 't', override: { reason: 'x' } } });
+    expect(bad.status).toBe(422);
+    const good = await server.handle({ method: 'POST', url: '/api/admin/maintenance-notes', body: { title: 't' } });
+    expect(good.status).toBe(201);
+    const patch = await server.handle({ method: 'PATCH', url: `/api/admin/maintenance-notes/${(good.body as { id: string }).id}`, body: { id: 'other' } });
+    expect(patch.status).toBe(422);
   });
 });

@@ -1,6 +1,6 @@
 import {
   EVENT_SEVERITY,
-  examples,
+  ResourceDefinition as ResourceDefinitionSchema,
   planSeed,
   type AuditEntry,
   type BgpState,
@@ -22,6 +22,15 @@ import {
   type Source,
   type Target,
 } from '@routemon/contracts';
+import adminModulesSnapshot from './fixtures/admin-modules.json';
+
+/**
+ * The admin modules the real API serves from GET /api/admin/_modules. A JSON snapshot of the
+ * worker's TARGETS_DEFINITION (see the file's $comment for where it came from), parsed with the
+ * contract schema so a drift in shape fails here. Contracts examples carry a smaller targets
+ * definition; a contract request asks the Lead to publish the real one.
+ */
+export const REAL_ADMIN_MODULES: readonly ResourceDefinition[] = adminModulesSnapshot.modules.map((m) => ResourceDefinitionSchema.parse(m));
 
 /**
  * In-memory data for the mock server, built from the contracts fixture scenarios
@@ -111,7 +120,7 @@ export function buildMockData(files: ScenarioFiles[], options: BuildOptions = {}
     watchedPrefixes: [],
     settings: [],
     audit: [],
-    modules: [examples.exampleTargetsResource, ...(options.extraModules ?? []).map((m) => m.definition)],
+    modules: [...REAL_ADMIN_MODULES.map((m) => structuredClone(m)), ...(options.extraModules ?? []).map((m) => m.definition)],
     resources: Object.fromEntries((options.extraModules ?? []).map((m) => [m.definition.name, m.rows.map((r) => ({ ...r }))])),
   };
 

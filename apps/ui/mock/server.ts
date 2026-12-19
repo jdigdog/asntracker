@@ -1,6 +1,7 @@
 import {
   ROUTES,
   api,
+  targetId as makeTargetId,
   isSettingKey,
   parseSetting,
   type AffectedSource,
@@ -9,8 +10,10 @@ import {
   type CoverageGap,
   type Event,
   type EventType,
+  type FieldSchema,
   type Hop,
   type Json,
+  type ResourceDefinition,
   type Role,
   type RouteSpec,
   type Sample,
@@ -82,8 +85,8 @@ export interface MockServer {
   data: MockData;
   options: Required<Omit<MockServerOptions, 'delayMs'>> & { delayMs: number };
   handle(req: MockRequest): Promise<MockResponse>;
-  /** Log of handled requests, for tests (method, path and query). */
-  requests: { method: string; path: string; query: Record<string, string> }[];
+  /** Log of handled requests, for tests (method, path, query and JSON body). */
+  requests: { method: string; path: string; query: Record<string, string>; body?: unknown }[];
 }
 
 export function createMockServer(data: MockData, opts: MockServerOptions = {}): MockServer {
@@ -108,7 +111,7 @@ export function createMockServer(data: MockData, opts: MockServerOptions = {}): 
     async handle(req) {
       const url = new URL(req.url, 'http://mock.local');
       const query = Object.fromEntries(url.searchParams.entries());
-      server.requests.push({ method: req.method.toUpperCase(), path: url.pathname, query });
+      server.requests.push({ method: req.method.toUpperCase(), path: url.pathname, query, ...(req.body !== undefined ? { body: req.body } : {}) });
       if (options.delayMs) await new Promise((r) => setTimeout(r, options.delayMs));
       try {
         return dispatch(req.method.toLowerCase(), url.pathname, query, req.body);
@@ -144,7 +147,7 @@ export function createMockServer(data: MockData, opts: MockServerOptions = {}): 
       const handler = handlers[c.route.operationId];
       if (!handler) throw fail(500, 'internal', `mock: no handler for ${c.route.operationId}`);
       const status = Number(Object.keys(c.route.responses).find((k) => Number(k) >= 200 && Number(k) < 300));
-      return { status, body: handler(params, body) };
+      return { status, body: handler(params, body, query) };
     }
     const generic = genericResource(method, pathname, body);
     if (generic) return generic;
@@ -403,6 +406,40 @@ export function createMockServer(data: MockData, opts: MockServerOptions = {}): 
 
   /* ---------- admin ---------- */
 
+  /** Parses one filter value by field type, as the real listRows does (400 when invalid). */
+  function filterValue(f: FieldSchema, raw: string): Json {
+    if (raw === 'null' && !f.required) return null;
+    if (f.type === 'boolean') {
+      if (raw === 'true' || raw === 'false') return raw === 'true';
+    } else if (f.type === 'integer' || f.type === 'number') {
+      const n = Number(raw);
+      if (raw.trim() !== '' && !Number.isNaN(n) && (f.type === 'number' || Number.isInteger(n))) return n;
+    } else if (f.type === 'enum') {
+      if (!f.options?.length || f.options.includes(raw)) return raw;
+    } else if (f.type !== 'json') return raw;
+    throw fail(400, 'bad_request', `invalid query parameter: ${f.name}`);
+  }
+
+  /**
+   * Generic list, like the real listRows: every query parameter naming a filterable field is an
+   * exact-match filter (others are ignored); rows sorted by the definition's sort.
+   */
+  function listRows(def: ResourceDefinition, rows: Record<string, Json>[], query: Record<string, string>, p: Record<string, unknown>) {
+    const filter: [string, Json][] = [];
+    for (const f of def.fields) if (f.filterable && query[f.name] !== undefined) filter.push([f.name, filterValue(f, query[f.name]!)]);
+    const dir = def.sort.direction === 'asc' ? 1 : -1;
+    const items = rows
+      .filter((r) => filter.every(([k, v]) => (r[k] ?? null) === v))
+      .sort((a, b) => String(a[def.sort.field] ?? '').localeCompare(String(b[def.sort.field] ?? ''), undefined, { numeric: true }) * dir);
+    return page(items, p.cursor, p.limit);
+  }
+  const moduleOr404 = (name: string) => {
+    const def = data.modules.find((m) => m.name === name);
+    if (!def) throw fail(404, 'not_found', 'no such resource');
+    return def;
+  };
+  const rowsOf = (name: string) => (name === 'targets' ? (data.targets as unknown as Record<string, Json>[]) : (data.resources[name] ??= []));
+
   const targetOr404 = (id: string) => {
     const t = data.targets.find((x) => x.id === id);
     if (!t) throw fail(404, 'not_found', 'no such target');
@@ -422,6 +459,11 @@ export function createMockServer(data: MockData, opts: MockServerOptions = {}): 
     });
   }
 
+  function checkPort(protocol: Target['protocol'], port: number | null) {
+    if (protocol === 'ICMP' && port !== null) throw fail(422, 'validation_failed', 'port: must be empty for ICMP');
+    if (protocol !== 'ICMP' && port === null) throw fail(422, 'validation_failed', `port: required for ${protocol}`);
+  }
+
   function overrideOf(b: Record<string, unknown>): string | null {
     const nested = (b.override as { reason?: unknown } | undefined)?.reason;
     const flat = b.overrideReason;
@@ -436,12 +478,17 @@ export function createMockServer(data: MockData, opts: MockServerOptions = {}): 
     const region = data.regions.find((r) => r.id === b.regionId);
     if (!region) throw fail(422, 'validation_failed', 'regionId: no such region');
     const campaign = data.campaigns.find((c) => c.id === region.campaignId)!;
+    // As the real prepareCreate: protocol and probe type default from the campaign, port from
+    // the campaign unless ICMP; a port must be given for TCP and UDP and left empty for ICMP.
     const protocol = b.protocol ?? campaign.defaultProbe.protocol;
-    const port = b.port === undefined ? campaign.defaultProbe.port : b.port;
-    const host = b.host.toLowerCase();
-    const reason = overrideOf(b as Record<string, unknown>);
-    if (!inPublishedRanges(campaign.id, host) && !reason) throw fail(422, 'validation_failed', 'host: address outside published ranges; set override with a reason');
-    const id = `${campaign.id}:${host}:${protocol.toLowerCase()}:${port ?? 'none'}`;
+    const port = b.port !== undefined ? b.port : protocol === 'ICMP' ? null : campaign.defaultProbe.port;
+    checkPort(protocol, port);
+    const host = b.host.trim().toLowerCase();
+    const given = overrideOf(b as Record<string, unknown>);
+    if (!inPublishedRanges(campaign.id, host) && !given) throw fail(422, 'validation_failed', 'host: address outside published ranges; set override with a reason');
+    // Like the real API, the reason is stored only when it was needed.
+    const reason = inPublishedRanges(campaign.id, host) ? null : given;
+    const id = makeTargetId(campaign.id, host, protocol, port);
     if (data.targets.some((t) => t.id === id)) throw fail(409, 'conflict', 'target exists');
     const t: Target = {
       id,
@@ -530,7 +577,7 @@ export function createMockServer(data: MockData, opts: MockServerOptions = {}): 
     return { requestId, status: samples.length ? 'finished' : 'failed', samples };
   }
 
-  const handlers: Record<string, (p: Record<string, unknown>, body: unknown) => unknown> = {
+  const handlers: Record<string, (p: Record<string, unknown>, body: unknown, query: Record<string, string>) => unknown> = {
     getHealth: () => ({ status: 'ok', environment: 'mock', contractsVersion: 'mock', at: data.now }),
     getMe: () => ({ user: options.user, role: options.role }),
     listCampaigns: () => ({ items: data.campaigns }),
@@ -600,12 +647,8 @@ export function createMockServer(data: MockData, opts: MockServerOptions = {}): 
     },
     getRegionReport: (p) => report(String(p.regionId)),
     listAdminModules: () => ({ modules: data.modules }),
-    listTargets: (p) =>
-      page(
-        data.targets.filter((t) => (p.regionId === undefined || t.regionId === p.regionId) && (p.state === undefined || t.state === p.state)).sort((a, b) => a.host.localeCompare(b.host)),
-        p.cursor,
-        p.limit,
-      ),
+    // The real API serves targets through the generic list, so the same filters apply.
+    listTargets: (p, _body, query) => listRows(moduleOr404('targets'), rowsOf('targets'), query, p),
     createTarget: (_p, body) => createTarget(body),
     getTarget: (p) => targetOr404(String(p.targetId)),
     updateTarget: (p, body) => updateTarget(String(p.targetId), body),
@@ -617,11 +660,13 @@ export function createMockServer(data: MockData, opts: MockServerOptions = {}): 
         (a) =>
           (p.user === undefined || a.user === p.user) &&
           (p.resource === undefined || a.resource === p.resource) &&
-          (p.action === undefined || a.action === p.action) &&
           (p.from === undefined || Date.parse(a.at) >= Date.parse(String(p.from))) &&
           (p.to === undefined || Date.parse(a.at) <= Date.parse(String(p.to))),
       );
-      return page(items, p.cursor, p.limit);
+      // As the real API: the repository has no action filter, so action is applied to the page
+      // after paging. A page can come back empty, or short, with a cursor to more.
+      const pg = page(items, p.cursor, p.limit);
+      return p.action === undefined ? pg : { ...pg, items: pg.items.filter((a) => a.action === p.action) };
     },
     listSettings: () => ({ items: data.settings }),
     putSetting: (p, body) => {
@@ -651,11 +696,7 @@ export function createMockServer(data: MockData, opts: MockServerOptions = {}): 
       audit('import', 'config', null, null, { resources: Object.keys(doc.data.resources) });
       return { imported: Object.fromEntries(Object.entries(doc.data.resources).map(([k, v]) => [k, v.length])), settings: doc.data.settings.length };
     },
-    listResource: (p) => {
-      const name = String(p.resource);
-      const rows = name === 'targets' ? (data.targets as unknown as Record<string, Json>[]) : (data.resources[name] ?? []);
-      return page(rows, p.cursor, p.limit);
-    },
+    listResource: (p, _body, query) => listRows(moduleOr404(String(p.resource)), rowsOf(String(p.resource)), query, p),
   };
 
   /* ---------- generic resource routes (not yet in the route table) ---------- */
@@ -677,11 +718,17 @@ export function createMockServer(data: MockData, opts: MockServerOptions = {}): 
     };
     if (id === undefined && method === 'post') {
       const input = (body ?? {}) as Record<string, Json>;
+      // As the real createSchemaFor: a strict object of the writable fields; required fields
+      // without a default must be present (and not null); unknown keys are refused.
+      const writable = new Set(def.fields.filter((f) => !f.readOnly).map((f) => f.name));
+      if (def.idStrategy === 'client' && !def.fields.some((f) => f.name === pk)) writable.add(pk);
+      const unknown = Object.keys(input).filter((k) => !writable.has(k));
+      if (unknown.length) throw fail(422, 'validation_failed', `unrecognized key(s): ${unknown.join(', ')}`);
       const row: Record<string, Json> = {};
       for (const f of def.fields) {
         if (f.readOnly) continue;
-        const v = input[f.name] ?? (f.default as Json | undefined);
-        if (v === undefined || v === null || v === '') {
+        const v = input[f.name] !== undefined ? input[f.name]! : (f.default as Json | undefined);
+        if (v === undefined || v === null) {
           if (f.required) throw fail(422, 'validation_failed', `${f.name}: required`);
           row[f.name] = null;
         } else row[f.name] = v;
@@ -696,6 +743,9 @@ export function createMockServer(data: MockData, opts: MockServerOptions = {}): 
       if (method === 'patch') {
         const row = find();
         const before = { ...row };
+        const writable = new Set(def.fields.filter((f) => !f.readOnly && f.name !== pk).map((f) => f.name));
+        const unknown = Object.keys((body ?? {}) as object).filter((k) => !writable.has(k));
+        if (unknown.length) throw fail(422, 'validation_failed', `unrecognized key(s): ${unknown.join(', ')}`);
         for (const f of def.fields) if (!f.readOnly && (body as Record<string, Json>)[f.name] !== undefined) row[f.name] = (body as Record<string, Json>)[f.name]!;
         audit('update', def.name, id, before, row);
         return { status: 200, body: row };
