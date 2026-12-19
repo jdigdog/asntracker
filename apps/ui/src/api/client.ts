@@ -87,8 +87,14 @@ const resourcePath = (resource: string, id?: string, ...rest: string[]) =>
   ['/api/admin', resource, ...(id === undefined ? [] : [id]), ...rest].map((s, i) => (i === 0 ? s : encodeURIComponent(s))).join('/');
 
 export const adminResource = {
-  list: (resource: string, query: { cursor?: string; limit?: number } = {}, signal?: AbortSignal) =>
-    call('listResource', { path: { resource }, query, signal }) as Promise<{ items: Row[]; nextCursor: string | null }>,
+  /**
+   * One page of rows. `filters` maps filterable field names to values, sent as query parameters
+   * (exact match; the real listRows ignores names that are not filterable fields).
+   */
+  list: (resource: string, query: { cursor?: string; limit?: number; filters?: Record<string, string> } = {}, signal?: AbortSignal) => {
+    const { filters, ...paging } = query;
+    return send('get', buildUrl(OPERATIONS.listResource.path, { resource }, { ...filters, ...paging }), undefined, signal) as Promise<{ items: Row[]; nextCursor: string | null }>;
+  },
   get: (resource: string, id: string, signal?: AbortSignal) => send('get', resourcePath(resource, id), undefined, signal) as Promise<Row>,
   create: (resource: string, body: Record<string, unknown>) => send('post', resourcePath(resource), body, undefined) as Promise<Row>,
   update: (resource: string, id: string, body: Record<string, unknown>) => send('patch', resourcePath(resource, id), body, undefined) as Promise<Row>,

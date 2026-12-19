@@ -11,7 +11,7 @@ export interface RenderOptions extends MockServerOptions, BuildOptions {
   /** Edit the data before the server starts. */
   mutate?: (data: MockData) => void;
   /** Replace responses: key is "METHOD /api/path" (no query). */
-  overrides?: Record<string, (url: string) => { status: number; body: unknown } | Promise<never>>;
+  overrides?: Record<string, (url: string) => { status: number; body: unknown } | Promise<{ status: number; body: unknown }>>;
 }
 
 export function mockData(options: BuildOptions = {}) {

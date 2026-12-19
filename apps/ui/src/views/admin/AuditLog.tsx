@@ -15,6 +15,33 @@ interface Filters {
 
 const EMPTY: Filters = { user: '', resource: '', action: '', from: '', to: '' };
 
+const PAGE = 50;
+/**
+ * Pages read per load while they come back empty. The real API filters action after paging, so
+ * a page of other actions arrives empty with a cursor; the view reads on until it has entries,
+ * runs out of cursor, or has read this many pages, then offers to search further.
+ */
+export const MAX_EMPTY_PAGES = 10;
+
+type Page = { items: AuditEntry[]; nextCursor: string | null };
+
+/**
+ * Reads pages from `cursor` until one has entries, the cursor runs out, or MAX_EMPTY_PAGES pages
+ * were read. Returns the entries found and the cursor to continue from.
+ */
+export async function readUntilEntries(load: (cursor: string | null) => Promise<Page>, cursor: string | null): Promise<Page & { pages: number }> {
+  const items: AuditEntry[] = [];
+  let next = cursor;
+  let pages = 0;
+  do {
+    const p = await load(next);
+    pages++;
+    items.push(...p.items);
+    next = p.nextCursor;
+  } while (items.length === 0 && next !== null && pages < MAX_EMPTY_PAGES);
+  return { items, nextCursor: next, pages };
+}
+
 /** Keys whose values differ between two JSON objects. */
 export function changedKeys(before: Json | null, after: Json | null): string[] {
   const obj = (v: Json | null) => (v && typeof v === 'object' && !Array.isArray(v) ? v : {});
@@ -31,6 +58,7 @@ export function AuditLog({ defs }: { defs: ResourceDefinition[] }) {
   const [cursor, setCursor] = useState<string | null>(null);
   const [status, setStatus] = useState<'loading' | 'ok' | 'error'>('loading');
   const [error, setError] = useState<Error>();
+  const [moreState, setMoreState] = useState<{ loading: boolean; error?: Error }>({ loading: false });
 
   const query = (after: string | null) => {
     const from = filters.from ? fromInputValue(filters.from) : null;
@@ -42,14 +70,16 @@ export function AuditLog({ defs }: { defs: ResourceDefinition[] }) {
       ...(from ? { from } : {}),
       ...(to ? { to } : {}),
       ...(after ? { cursor: after } : {}),
-      limit: 50,
+      limit: PAGE,
     };
   };
+  const load = (signal?: AbortSignal) => (after: string | null) => call('listAuditLog', { query: query(after), signal });
 
   useEffect(() => {
     const ctrl = new AbortController();
     setStatus('loading');
-    call('listAuditLog', { query: query(null), signal: ctrl.signal }).then(
+    setMoreState({ loading: false });
+    readUntilEntries(load(ctrl.signal), null).then(
       (p) => {
         setItems(p.items);
         setCursor(p.nextCursor);
@@ -66,9 +96,15 @@ export function AuditLog({ defs }: { defs: ResourceDefinition[] }) {
 
   const more = async () => {
     if (!cursor) return;
-    const p = await call('listAuditLog', { query: query(cursor) });
-    setItems((x) => [...x, ...p.items]);
-    setCursor(p.nextCursor);
+    setMoreState({ loading: true });
+    try {
+      const p = await readUntilEntries(load(), cursor);
+      setItems((x) => [...x, ...p.items]);
+      setCursor(p.nextCursor);
+      setMoreState({ loading: false });
+    } catch (e) {
+      setMoreState({ loading: false, error: e as Error });
+    }
   };
 
   const set = (k: keyof Filters) => (e: Event) => setDraft({ ...draft, [k]: (e.target as HTMLInputElement).value });
@@ -126,7 +162,12 @@ export function AuditLog({ defs }: { defs: ResourceDefinition[] }) {
       </form>
       {status === 'error' && <ViewState kind="error" error={error} onRetry={() => setFilters({ ...filters })} />}
       {status === 'loading' && <ViewState kind="loading" title="Loading the audit log…" />}
-      {status === 'ok' && items.length === 0 && <ViewState kind="empty" title="No audit entries match" />}
+      {status === 'ok' && items.length === 0 && !cursor && <ViewState kind="empty" title="No audit entries match" />}
+      {status === 'ok' && items.length === 0 && cursor && (
+        <ViewState kind="empty" title="No matching entries yet">
+          <p>None of the entries searched so far match. Older entries have not been searched yet.</p>
+        </ViewState>
+      )}
       {status === 'ok' && items.length > 0 && (
         <table class="data-table">
           <caption class="visually-hidden">Audit entries, newest first</caption>
@@ -176,9 +217,10 @@ export function AuditLog({ defs }: { defs: ResourceDefinition[] }) {
           </tbody>
         </table>
       )}
-      {cursor && status === 'ok' && (
-        <button type="button" class="button" onClick={() => void more()}>
-          Load older entries
+      {moreState.error && status === 'ok' && <ViewState kind="error" title="Older entries could not be loaded" error={moreState.error} onRetry={() => void more()} />}
+      {cursor && status === 'ok' && !moreState.error && (
+        <button type="button" class="button" onClick={() => void more()} disabled={moreState.loading}>
+          {moreState.loading ? 'Loading…' : items.length === 0 ? 'Search older entries' : 'Load older entries'}
         </button>
       )}
     </section>

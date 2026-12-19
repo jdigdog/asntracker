@@ -5,22 +5,39 @@ import { useApp } from '../../app/context';
 import { ViewState } from '../../components/ViewState';
 import { displayValue, useReferenceOptions } from './fields';
 
-/** Generic list for any admin resource: listed fields as columns, filterable fields as filters. */
+const PAGE = 200;
+/** Field types offered as filters (exact match on the server). */
+const FILTER_TYPES = new Set(['enum', 'reference', 'boolean', 'string', 'integer', 'number']);
+
+/**
+ * Generic list for any admin resource: listed fields as columns, filterable fields as filters.
+ * Filters go to the server as query parameters (exact match), as the real listRows takes them.
+ */
 export function ResourceList({ def, defs }: { def: ResourceDefinition; defs: ResourceDefinition[] }) {
   const { link } = useApp();
   const [rows, setRows] = useState<Row[]>([]);
   const [cursor, setCursor] = useState<string | null>(null);
   const [status, setStatus] = useState<'loading' | 'ok' | 'error'>('loading');
   const [error, setError] = useState<Error>();
+  const [moreState, setMoreState] = useState<{ loading: boolean; error?: Error }>({ loading: false });
+  // Applied filters (sent to the server) and the text being typed into text filters.
   const [filters, setFilters] = useState<Record<string, string>>({});
+  const [draft, setDraft] = useState<Record<string, string>>({});
   const [tick, setTick] = useState(0);
   const refs = useReferenceOptions(def, defs);
 
   useEffect(() => {
+    setFilters({});
+    setDraft({});
+  }, [def.name]);
+
+  const active = useMemo(() => Object.fromEntries(Object.entries(filters).filter(([, v]) => v !== '')), [filters]);
+
+  useEffect(() => {
     const ctrl = new AbortController();
     setStatus('loading');
-    setFilters({});
-    adminResource.list(def.name, { limit: 200 }, ctrl.signal).then(
+    setMoreState({ loading: false });
+    adminResource.list(def.name, { limit: PAGE, filters: active }, ctrl.signal).then(
       (p) => {
         setRows(p.items);
         setCursor(p.nextCursor);
@@ -33,31 +50,32 @@ export function ResourceList({ def, defs }: { def: ResourceDefinition; defs: Res
       },
     );
     return () => ctrl.abort();
-  }, [def.name, tick]);
+  }, [def.name, tick, JSON.stringify(active)]);
 
   const more = async () => {
     if (!cursor) return;
-    const p = await adminResource.list(def.name, { cursor, limit: 200 });
-    setRows((r) => [...r, ...p.items]);
-    setCursor(p.nextCursor);
+    setMoreState({ loading: true });
+    try {
+      const p = await adminResource.list(def.name, { cursor, limit: PAGE, filters: active });
+      setRows((r) => [...r, ...p.items]);
+      setCursor(p.nextCursor);
+      setMoreState({ loading: false });
+    } catch (e) {
+      setMoreState({ loading: false, error: e as Error });
+    }
   };
 
   const columns = def.fields.filter((f) => f.listed);
-  const filterable = def.fields.filter((f) => f.filterable && (f.type === 'enum' || f.type === 'reference' || f.type === 'boolean' || f.type === 'string'));
+  const filterable = def.fields.filter((f) => f.filterable && FILTER_TYPES.has(f.type));
   const shown = useMemo(() => {
     const dir = def.sort.direction === 'asc' ? 1 : -1;
-    return rows
-      .filter((r) =>
-        Object.entries(filters).every(([k, v]) => {
-          if (!v) return true;
-          const f = def.fields.find((x) => x.name === k);
-          const cell = r[k];
-          if (f?.type === 'string') return String(cell ?? '').toLowerCase().includes(v.toLowerCase());
-          return String(cell) === v;
-        }),
-      )
-      .sort((a, b) => String(a[def.sort.field] ?? '').localeCompare(String(b[def.sort.field] ?? ''), undefined, { numeric: true }) * dir);
-  }, [rows, filters, def]);
+    return [...rows].sort((a, b) => String(a[def.sort.field] ?? '').localeCompare(String(b[def.sort.field] ?? ''), undefined, { numeric: true }) * dir);
+  }, [rows, def]);
+  const filtered = Object.keys(active).length > 0;
+  const apply = (next: Record<string, string>) => {
+    setDraft(next);
+    setFilters(next);
+  };
 
   return (
     <section aria-labelledby="resource-h">
@@ -68,15 +86,23 @@ export function ResourceList({ def, defs }: { def: ResourceDefinition; defs: Res
         </a>
       </div>
       {filterable.length > 0 && (
-        <form class="filters" role="search" aria-label={`Filter ${def.title}`} onSubmit={(e) => e.preventDefault()}>
+        <form
+          class="filters"
+          role="search"
+          aria-label={`Filter ${def.title}`}
+          onSubmit={(e) => {
+            e.preventDefault();
+            apply(draft);
+          }}
+        >
           {filterable.map((f) => {
             const opts = f.type === 'enum' ? new Map((f.options ?? []).map((o) => [o, o])) : f.type === 'reference' ? refs.get(f.references ?? '') : f.type === 'boolean' ? new Map([['true', 'Yes'], ['false', 'No']]) : undefined;
             const id = `filter-${def.name}-${f.name}`;
             return (
               <label key={f.name} class="field-inline" for={id}>
                 <span>{f.label}</span>
-                {opts ? (
-                  <select id={id} value={filters[f.name] ?? ''} onChange={(e) => setFilters({ ...filters, [f.name]: (e.target as HTMLSelectElement).value })}>
+                {opts && opts.size > 0 ? (
+                  <select id={id} value={draft[f.name] ?? ''} onChange={(e) => apply({ ...draft, [f.name]: (e.target as HTMLSelectElement).value })}>
                     <option value="">Any</option>
                     {[...opts].map(([k, l]) => (
                       <option key={k} value={k}>
@@ -85,26 +111,49 @@ export function ResourceList({ def, defs }: { def: ResourceDefinition; defs: Res
                     ))}
                   </select>
                 ) : (
-                  <input id={id} type="search" value={filters[f.name] ?? ''} onInput={(e) => setFilters({ ...filters, [f.name]: (e.target as HTMLInputElement).value })} />
+                  <input
+                    id={id}
+                    type={f.type === 'integer' || f.type === 'number' ? 'number' : 'search'}
+                    aria-describedby={`filter-${def.name}-hint`}
+                    value={draft[f.name] ?? ''}
+                    onInput={(e) => setDraft({ ...draft, [f.name]: (e.target as HTMLInputElement).value })}
+                  />
                 )}
               </label>
             );
           })}
+          {filterable.some((f) => !(f.type === 'enum' || f.type === 'reference' || f.type === 'boolean')) && (
+            <>
+              <button type="submit" class="button">
+                Filter
+              </button>
+              <span id={`filter-${def.name}-hint`} class="muted small">
+                Text filters match the whole value.
+              </span>
+            </>
+          )}
+          {filtered && (
+            <button type="button" class="button button-quiet" onClick={() => apply({})}>
+              Clear filters
+            </button>
+          )}
         </form>
       )}
       {status === 'error' && <ViewState kind="error" error={error} onRetry={() => setTick((t) => t + 1)} />}
       {status === 'loading' && <ViewState kind="loading" title={`Loading ${def.title.toLowerCase()}…`} />}
-      {status === 'ok' && rows.length === 0 && (
+      {status === 'ok' && rows.length === 0 && !filtered && (
         <ViewState kind="empty" title={`No ${def.title.toLowerCase()} yet`}>
           <p>
             <a href={link(`/admin/${def.name}/new`)}>Create the first one</a>.
           </p>
         </ViewState>
       )}
+      {status === 'ok' && rows.length === 0 && filtered && <ViewState kind="empty" title={`No ${def.title.toLowerCase()} match these filters`} />}
       {status === 'ok' && rows.length > 0 && (
         <>
           <p class="muted" role="status">
-            {shown.length} of {rows.length} shown
+            {rows.length} {rows.length === 1 ? 'row' : 'rows'} loaded{filtered ? ' (filtered)' : ''}
+            {cursor ? '; more available' : ''}
           </p>
           <table class="data-table">
             <caption class="visually-hidden">{def.title}</caption>
@@ -144,9 +193,10 @@ export function ResourceList({ def, defs }: { def: ResourceDefinition; defs: Res
               })}
             </tbody>
           </table>
-          {cursor && (
-            <button type="button" class="button" onClick={() => void more()}>
-              Load more
+          {moreState.error && <ViewState kind="error" title="More rows could not be loaded" error={moreState.error} onRetry={() => void more()} />}
+          {cursor && !moreState.error && (
+            <button type="button" class="button" onClick={() => void more()} disabled={moreState.loading}>
+              {moreState.loading ? 'Loading…' : 'Load more'}
             </button>
           )}
         </>
