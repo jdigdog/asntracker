@@ -12,7 +12,7 @@ export {
   type FetchLike,
   type RadarOptions,
 } from './client';
-export { cidrWithin, flatPath, isoOrNull, mapPrefixesWithin, mapRoutes } from './map';
+export { cidrWithin, flatPath, isoOrNull, mapPrefixesWithin, mapRoutes, originOf } from './map';
 
 /** Worker secret holding the API token. */
 export const TOKEN_SECRET = 'RADAR_API_TOKEN';

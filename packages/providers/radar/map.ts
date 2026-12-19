@@ -4,9 +4,10 @@ import type { Asn, BgpStateInput, OriginShare, RoutesContext } from '@routemon/c
  * Pure mapping from Cloudflare Radar BGP responses to contract shapes.
  *
  * Routes (GET /radar/bgp/routes/realtime?prefix=...):
- *   - origin is the last AS_PATH entry of each route;
+ *   - origin is the last AS_PATH entry of each route (see originOf for a trailing AS_SET);
  *   - a peer is a distinct (collector, peer_asn) pair; peerShare is the share of peers whose
- *     route has that origin (0..1);
+ *     route has that origin (0..1), out of the peers whose origin is known (an empty path or a
+ *     multi-member trailing AS_SET has none);
  *   - distinctPathCount counts distinct AS_PATHs; collectorCount counts distinct collectors;
  *   - campaignAsnPresent is true when a campaign ASN appears at any position of any AS_PATH.
  */
@@ -70,6 +71,19 @@ export function flatPath(path: unknown): Asn[] {
   return out;
 }
 
+/**
+ * Origin of one AS_PATH: its last entry. A trailing AS_SET with one member is that member; a
+ * trailing AS_SET with several members has no single origin (any member may have originated the
+ * route), so the route is left out of the origin shares rather than credited to an arbitrary one.
+ */
+export function originOf(path: unknown): Asn | null {
+  if (!Array.isArray(path) || path.length === 0) return null;
+  const last: unknown = path[path.length - 1];
+  if (!Array.isArray(last)) return asAsn(last);
+  const members = [...new Set(flatPath(last))];
+  return members.length === 1 ? members[0]! : null;
+}
+
 const round6 = (x: number) => Math.round(x * 1e6) / 1e6;
 
 export function mapRoutes(
@@ -82,6 +96,8 @@ export function mapRoutes(
   const campaign = new Set(context.campaignAsns);
 
   const peers = new Set<string>();
+  /** Peers with at least one route whose origin is known: the denominator of origin shares. */
+  const attributed = new Set<string>();
   const peersByOrigin = new Map<Asn, Set<string>>();
   const paths = new Set<string>();
   const collectors = new Set<string>();
@@ -97,16 +113,19 @@ export function mapRoutes(
     if (collector) collectors.add(collector);
     if (path.length === 0) continue;
     paths.add(path.join(' '));
-    const origin = path[path.length - 1]!;
+    for (const a of path) if (campaign.has(a)) seen.add(a);
+    const origin = originOf(r.as_path);
+    if (origin === null) continue;
+    attributed.add(peer);
     let set = peersByOrigin.get(origin);
     if (!set) peersByOrigin.set(origin, (set = new Set()));
     set.add(peer);
-    for (const a of path) if (campaign.has(a)) seen.add(a);
   }
 
   const total = peers.size;
+  const shareBase = attributed.size;
   const origins: OriginShare[] = [...peersByOrigin.entries()]
-    .map(([asn, set]) => ({ asn, peerShare: total === 0 ? 0 : round6(set.size / total) }))
+    .map(([asn, set]) => ({ asn, peerShare: shareBase === 0 ? 0 : round6(set.size / shareBase) }))
     .sort((a, b) => b.peerShare - a.peerShare || a.asn - b.asn);
 
   return {

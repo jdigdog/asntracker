@@ -1,7 +1,7 @@
 import { BgpStateInput, RateLimitedError } from '@routemon/contracts';
 import { BGP_POLL_FIXTURES, loadFixture } from '@routemon/contracts/fixtures';
 import { describe, expect, it } from 'vitest';
-import { RadarHttpError, RadarProvider, RadarTimeoutError, TOKEN_SECRET, cidrWithin, create, flatPath, type FetchLike } from './index';
+import { RadarHttpError, RadarProvider, RadarTimeoutError, TOKEN_SECRET, cidrWithin, create, flatPath, originOf, type FetchLike } from './index';
 
 const NOW = new Date('2027-01-09T17:05:30Z');
 
@@ -58,6 +58,34 @@ describe('radar routes mapping', () => {
     expect(state.campaignAsnPresent).toBe(true);
     expect(state.campaignAsnsSeen).toEqual([402871]);
     expect(state.distinctPathCount).toBe(2);
+  });
+
+  it('a trailing AS_SET: one member is the origin, several members give no origin', async () => {
+    expect(originOf([3356, 16509])).toBe(16509);
+    expect(originOf([3356, [16509]])).toBe(16509);
+    expect(originOf([3356, [16509, 402871]])).toBeNull();
+    expect(originOf([])).toBeNull();
+    const body = {
+      success: true,
+      result: {
+        meta: { data_time: '2027-01-09T17:05:00Z' },
+        routes: [
+          { collector: 'c1', peer_asn: 64500, prefix: '192.0.2.0/24', as_path: [64500, 3356, 16509] },
+          { collector: 'c1', peer_asn: 64501, prefix: '192.0.2.0/24', as_path: [64501, [402871]] },
+          { collector: 'c1', peer_asn: 64502, prefix: '192.0.2.0/24', as_path: [64502, [16509, 402871]] },
+          { collector: 'c1', peer_asn: 64503, prefix: '192.0.2.0/24', as_path: [] },
+        ],
+      },
+    };
+    const { state } = await provider(stubFetch(200, body).fetch).routesForPrefix('192.0.2.0/24', { campaignAsns: [402871], regionId: null });
+    // The ambiguous set and the empty path are left out, so the shares add up to 1.
+    expect(state.origins).toEqual([
+      { asn: 16509, peerShare: 0.5 },
+      { asn: 402871, peerShare: 0.5 },
+    ]);
+    expect(state.peerCount).toBe(4);
+    // A campaign ASN inside an ambiguous set still counts as seen.
+    expect(state.campaignAsnsSeen).toEqual([402871]);
   });
 
   it('an unannounced prefix maps to no origins and zero peers', async () => {
