@@ -11,7 +11,7 @@ import {
   type Target,
 } from '@routemon/contracts';
 import { z } from 'zod';
-import { conflict, notFound, unprocessable } from './http';
+import { conflict, notFound, unprocessable, type RequestSettings } from './http';
 import { inRanges, isIpLiteral, ResolveError, type HostResolver } from './net';
 import type { AdminResource, HookContext, Prepared } from './resources';
 
@@ -126,12 +126,12 @@ async function campaignOfRegion(regionId: string, h: HookContext): Promise<Campa
  * Resolves the host and checks its addresses against the published ranges. Returns the
  * override reason to store: null when every address is inside the ranges.
  */
-async function checkAddress(host: string, campaign: Campaign, reason: string | null, resolve: HostResolver): Promise<string | null> {
+async function checkAddress(host: string, campaign: Campaign, reason: string | null, resolve: HostResolver, settings: RequestSettings): Promise<string | null> {
   let addresses: string[];
   if (isIpLiteral(host)) addresses = [host];
   else {
     try {
-      addresses = await resolve(host);
+      addresses = await resolve(host, settings);
     } catch (e) {
       throw unprocessable(`host: could not be resolved (${e instanceof ResolveError ? e.message : 'lookup failed'})`);
     }
@@ -160,7 +160,7 @@ export function targetsResource(options: TargetsOptions): AdminResource {
       const port = input.port !== undefined ? input.port : protocol === 'ICMP' ? null : campaign.defaultProbe.port;
       checkPort(protocol, port);
       const reason = overrideOf(raw) ?? null;
-      const overrideReason = await checkAddress(host, campaign, reason, options.resolve);
+      const overrideReason = await checkAddress(host, campaign, reason, options.resolve, h.settings);
       const target: Target = {
         id: makeTargetId(campaign.id, host, protocol, port),
         campaignId: campaign.id,
@@ -205,7 +205,7 @@ export function targetsResource(options: TargetsOptions): AdminResource {
       if (next.host !== before.host || next.regionId !== before.regionId || given !== undefined) {
         // A new host needs a fresh reason; otherwise the stored one still applies.
         const reason = given !== undefined ? given : next.host === before.host ? before.overrideReason : null;
-        next.overrideReason = await checkAddress(next.host, campaign, reason ?? null, options.resolve);
+        next.overrideReason = await checkAddress(next.host, campaign, reason ?? null, options.resolve, h.settings);
       }
       if (identityChanged(before, next)) {
         next.baselineEpoch = before.baselineEpoch + 1;

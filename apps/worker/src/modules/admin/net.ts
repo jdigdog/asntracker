@@ -1,26 +1,31 @@
 import { IpAddress, type PublishedRange } from '@routemon/contracts';
+import type { RequestSettings } from './http';
 
 /**
  * Address checks for admin validators: CIDR membership and hostname resolution.
  *
- * Resolution goes through a HostResolver. The default asks a DNS-over-HTTPS JSON endpoint with
- * a timeout; tests inject a resolver and never touch the network. Contract request: a resolver
- * interface in contracts (Providers) so this lives behind packages/providers.
+ * Resolution goes through a HostResolver. The default asks the DNS-over-HTTPS JSON endpoint named
+ * in the settings key admin.resolver.doh_url (data, not code: no hostname is hard-coded here),
+ * with a timeout. Without that setting, hostnames cannot be resolved and only IP-literal targets
+ * can be added. Tests inject a resolver and never touch the network. Contract request: a
+ * resolver interface in contracts (Providers) so this lives behind packages/providers.
  */
 
-export type HostResolver = (host: string) => Promise<string[]>;
+export type HostResolver = (host: string, settings: RequestSettings) => Promise<string[]>;
 
 export class ResolveError extends Error {}
 
-/** Default DNS-over-HTTPS endpoint (JSON API). */
-export const DOH_ENDPOINT = 'https://cloudflare-dns.com/dns-query';
+/** Settings key holding the DNS-over-HTTPS JSON endpoint (an https URL). */
+export const DOH_URL_KEY = 'admin.resolver.doh_url';
 const RECORD_TYPES = [
   { name: 'A', code: 1 },
   { name: 'AAAA', code: 28 },
 ];
 
-export function dohResolver(endpoint = DOH_ENDPOINT, timeoutMs = 3000): HostResolver {
-  return async (host) => {
+export function dohResolver(timeoutMs = 3000): HostResolver {
+  return async (host, settings) => {
+    const endpoint = settings.raw(DOH_URL_KEY);
+    if (typeof endpoint !== 'string' || endpoint === '') throw new ResolveError(`no resolver configured; set ${DOH_URL_KEY}`);
     const out: string[] = [];
     for (const t of RECORD_TYPES) {
       const url = `${endpoint}?name=${encodeURIComponent(host)}&type=${t.name}`;
