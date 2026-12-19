@@ -1,0 +1,374 @@
+import { asHash, ipHash, makeMessage, type Asn, type Hop, type ModuleContext, type QueueMessage, type Repositories, type SampleInput } from '@routemon/contracts';
+import { loadScenario } from '@routemon/contracts/fixtures';
+import { FakeBus, captureLogger, createTestContext, createTestDb, fixedClock, type TestDatabase } from '@routemon/contracts/testing';
+import { createRepositories, createSettingsReader, loadSeed } from '@routemon/storage';
+import { beforeEach, describe, expect, it } from 'vitest';
+import { LOSS_BASELINE_SINCE_KEY, slotOf } from './baseline-jobs';
+import { createHopEnricher } from './enrichment';
+import { createDetectorModule } from './index';
+import { countingDb, type HopSpec, hops as buildHops } from './testing';
+
+/**
+ * Consumer and cron behaviour against the real repositories on an in-memory database. The
+ * world is the synthetic scenario seed: one region, one target, three sources.
+ */
+
+const { scenario } = loadScenario() as unknown as { scenario: { seed: { campaign: { id: string } }; targetId: string } };
+const CAMPAIGN = scenario.seed.campaign.id;
+const TARGET = scenario.targetId;
+const SEED_AT = '2027-01-01T00:00:00Z';
+const ADDR = '192.0.2.10';
+const OLD = 64496;
+const NEW = 64500;
+const NORMAL: HopSpec[] = [['203.0.113.1', 64501], ['203.0.113.33', 64502], [null, null], [null, null], [ADDR, OLD]];
+const SHIFTED: HopSpec[] = [['203.0.113.1', 64501], ['203.0.113.65', 64503], [null, null], [null, null], [ADDR, OLD]];
+const DEAD_END: HopSpec[] = [['203.0.113.1', 64501], ['203.0.113.33', 64502], [null, null], [null, null], [null, null]];
+
+interface World {
+  db: TestDatabase;
+  repos: Repositories;
+  counter: { n: number };
+  bus: FakeBus;
+  clock: ReturnType<typeof fixedClock>;
+  sources: string[];
+  regionId: string;
+  module: ReturnType<typeof createDetectorModule>;
+  ctx(): ModuleContext;
+  add(source: string, at: string, spec: HopSpec[], opts?: { lossPct?: number; rttMs?: number; status?: SampleInput['status']; mode?: SampleInput['mode'] }): Promise<QueueMessage>;
+  deliver(m: QueueMessage, ctx?: ModuleContext): Promise<number>;
+  tick(at: string): Promise<number>;
+  events(): Record<string, unknown>[];
+}
+
+async function world(options: { origins?: (address: string, at: string) => Asn | null } = {}): Promise<World> {
+  const db = createTestDb();
+  const counted = countingDb(db);
+  const repos = createRepositories(counted);
+  const bus = new FakeBus();
+  const clock = fixedClock(SEED_AT);
+  await loadSeed(repos, scenario.seed, { now: SEED_AT });
+  const target = (await repos.targets.get(TARGET))!;
+  const sources = (await repos.sources.list(CAMPAIGN)).map((s) => s.id).sort();
+  const enricher = options.origins
+    ? createHopEnricher({ originAt: async (a, t) => options.origins!(a, t) }, null)
+    : null;
+  const module = createDetectorModule({ enricher: () => enricher });
+  const ctx = () => createTestContext({ repos, settings: createSettingsReader(repos.settings), bus, clock, log: captureLogger() });
+  let round = 0;
+  return {
+    db,
+    repos,
+    counter: counted.counter,
+    bus,
+    clock,
+    sources,
+    regionId: target.regionId,
+    module,
+    ctx,
+    async add(source, at, spec, opts = {}) {
+      round += 1;
+      const status = opts.status ?? 'ok';
+      const h: Hop[] = buildHops(spec, { lossPct: opts.lossPct ?? 0, rttMs: opts.rttMs ?? 10 });
+      const reached = status === 'ok' ? h[h.length - 1]!.address === ADDR : null;
+      let pathId: number | null = null;
+      if (status === 'ok') {
+        pathId = (await repos.paths.insertIfAbsent({ ipHash: await ipHash(h), asHash: await asHash(h), hops: h, hopCount: h.length, firstSeenAt: at, enrichedAt: null })).id;
+      }
+      const s: SampleInput = {
+        measurementId: `m-${round}`,
+        sourceId: source,
+        targetId: TARGET,
+        regionId: target.regionId,
+        mode: opts.mode ?? 'baseline',
+        scheduledAt: at,
+        measuredAt: at,
+        status,
+        pathId,
+        resolvedAddress: ADDR,
+        reached,
+        lossPct: status !== 'ok' ? null : reached ? (opts.lossPct ?? 0) : 100,
+        rttAvgMs: status === 'ok' && reached ? (opts.rttMs ?? 10) : null,
+        rttWorstMs: null,
+        probe: { asn: 64501, city: null, country: 'ZZ', network: null },
+        rawKey: null,
+      };
+      const ins = await repos.samples.insertIfAbsent(s);
+      return makeMessage('sample.ingested', { id: `sample:${ins.id}`, emittedAt: at, campaignId: CAMPAIGN, sampleId: ins.id, targetId: TARGET, sourceId: source, regionId: target.regionId, pathId });
+    },
+    async deliver(m, c = ctx()) {
+      clock.set(m.emittedAt);
+      const before = counted.counter.n;
+      if (m.type === 'sample.ingested') await module.handlers!['sample.ingested']!(m, c);
+      if (m.type === 'bgp.ingested') await module.handlers!['bgp.ingested']!(m, c);
+      return counted.counter.n - before;
+    },
+    async tick(at) {
+      clock.set(at);
+      const before = counted.counter.n;
+      await module.onCron!(ctx(), new Date(at));
+      return counted.counter.n - before;
+    },
+    events: () => db.sqlite.prepare('SELECT * FROM events ORDER BY occurred_at, id').all() as Record<string, unknown>[],
+  };
+}
+
+const hour = (h: number) => new Date(Date.parse(SEED_AT) + h * 3_600_000).toISOString().replace('.000Z', 'Z');
+
+/** 24 hourly rounds from every source on the normal path, then promotion at hour 24. */
+async function learned(w: World, opts: { lossPct?: (h: number) => number } = {}) {
+  for (let h = 0; h < 24; h++) for (const s of w.sources) await w.deliver(await w.add(s, hour(h), NORMAL, { lossPct: opts.lossPct?.(h) ?? 0 }));
+  await w.tick(hour(24));
+}
+
+describe('learning targets', () => {
+  it('raise nothing, even when unreachable or lossy', async () => {
+    const w = await world();
+    await w.deliver(await w.add(w.sources[0]!, hour(0), NORMAL));
+    await w.deliver(await w.add(w.sources[0]!, hour(1), DEAD_END));
+    await w.deliver(await w.add(w.sources[0]!, hour(2), SHIFTED, { lossPct: 50 }));
+    expect(w.events()).toEqual([]);
+  });
+
+  it('are promoted after targets.learning_hours with a baseline for every pair', async () => {
+    const w = await world();
+    await learned(w);
+    expect((await w.repos.targets.get(TARGET))!.state).toBe('active');
+    for (const s of w.sources) {
+      const b = (await w.repos.baselines.get(s, TARGET, 0))!;
+      expect(b.sampleCount).toBe(24);
+      expect(b.asHashes).toHaveLength(1);
+      expect(b.frozen).toBe(false);
+    }
+  });
+
+  it('are not promoted early', async () => {
+    const w = await world();
+    await w.tick(hour(23));
+    expect((await w.repos.targets.get(TARGET))!.state).toBe('learning');
+  });
+});
+
+describe('sample.ingested', () => {
+  let w: World;
+  beforeEach(async () => {
+    w = await world();
+    await learned(w);
+  });
+
+  it('opens an incident on UNREACHABLE and closes it after the quiet period with a summary', async () => {
+    const src = w.sources[0]!;
+    await w.deliver(await w.add(src, hour(25), DEAD_END));
+    const events = w.events();
+    expect(events.map((e) => e.type)).toEqual(['UNREACHABLE']);
+    expect(w.bus.ofType('incident.opened')).toHaveLength(1);
+    await w.deliver(await w.add(src, hour(25.1), NORMAL));
+    await w.tick(hour(25.1));
+    expect(w.bus.ofType('incident.closed')).toHaveLength(0);
+    await w.tick(new Date(Date.parse(hour(25)) + 11 * 60_000).toISOString());
+    const closed = w.bus.ofType('incident.closed');
+    expect(closed).toHaveLength(1);
+    expect(closed[0]!.summary).toMatchObject({ openedAt: hour(25), durationMinutes: 10, impactObserved: true, eventCounts: { UNREACHABLE: 1 } });
+    expect(closed[0]!.summary.sourcesAffected[0]).toMatchObject({ sourceId: src, peakLossPct: 100, durationMinutes: 6 });
+  });
+
+  it('raises AS_PATH_SHIFT once per new path and never for the baseline path', async () => {
+    const src = w.sources[1]!;
+    for (const [h, spec] of [[25, SHIFTED], [26, NORMAL], [27, SHIFTED], [28, NORMAL]] as const) await w.deliver(await w.add(src, hour(h), spec));
+    expect(w.events().map((e) => [e.type, e.occurred_at])).toEqual([['AS_PATH_SHIFT', hour(25)]]);
+  });
+
+  it('never raises LOSS for silent hops in front of the target, across the whole mesh', async () => {
+    for (let h = 25; h < 30; h++) for (const s of w.sources) await w.deliver(await w.add(s, hour(h), NORMAL));
+    expect(w.events()).toEqual([]);
+  });
+
+  it('treats probe failures as no reading: neither loss nor unreachable', async () => {
+    await w.deliver(await w.add(w.sources[0]!, hour(25), NORMAL, { status: 'probe_offline' }));
+    await w.deliver(await w.add(w.sources[0]!, hour(26), NORMAL, { status: 'unresolved_target' }));
+    expect(w.events()).toEqual([]);
+  });
+
+  it('is idempotent per message: the same delivery twice writes one event and one incident', async () => {
+    const m = await w.add(w.sources[0]!, hour(25), DEAD_END);
+    await w.deliver(m);
+    await w.deliver(m);
+    expect(w.events()).toHaveLength(1);
+    expect(w.db.sqlite.prepare('SELECT COUNT(*) AS n FROM incidents').get()).toEqual({ n: 1 });
+  });
+
+  it('repairs an event left without an incident by a failed delivery', async () => {
+    const m = await w.add(w.sources[0]!, hour(25), DEAD_END);
+    const failing = w.ctx();
+    const incidents = new Proxy(failing.repos.incidents, {
+      get: (target, key) => (key === 'open' ? async () => Promise.reject(new Error('D1 unavailable')) : Reflect.get(target, key).bind(target)),
+    });
+    const repos = { ...failing.repos, incidents };
+    await expect(w.deliver(m, { ...failing, repos })).rejects.toThrow('D1 unavailable');
+    expect(w.events()[0]!.incident_id).toBeNull();
+    await w.deliver(m);
+    expect(w.events()[0]!.incident_id).not.toBeNull();
+    expect(w.bus.ofType('incident.opened')).toHaveLength(1);
+  });
+
+  it('sends incident.opened on redelivery when the first send failed', async () => {
+    const m = await w.add(w.sources[0]!, hour(25), DEAD_END);
+    const failing = w.ctx();
+    const bus = { ...failing.bus, send: async () => Promise.reject(new Error('queue unavailable')), sendBatch: failing.bus.sendBatch.bind(failing.bus) };
+    await expect(w.deliver(m, { ...failing, bus })).rejects.toThrow('queue unavailable');
+    expect(w.events()[0]!.incident_id).toBeNull();
+    await w.deliver(m);
+    expect(w.events()[0]!.incident_id).not.toBeNull();
+    expect(w.bus.ofType('incident.opened')).toHaveLength(1);
+  });
+
+  it('closes the other incidents when one of them fails to close', async () => {
+    const [a, b] = w.sources;
+    await w.deliver(await w.add(a!, hour(25), DEAD_END));
+    await w.deliver(await w.add(b!, hour(26), DEAD_END));
+    const ids = (w.db.sqlite.prepare('SELECT id FROM incidents ORDER BY opened_at').all() as { id: string }[]).map((r) => r.id);
+    expect(ids).toHaveLength(2);
+    const at = hour(27);
+    w.clock.set(at);
+    const c = w.ctx();
+    const incidents = new Proxy(c.repos.incidents, {
+      get: (target, key) =>
+        key === 'close'
+          ? async (id: string, ...rest: unknown[]) => (id === ids[0] ? Promise.reject(new Error('close failed')) : (target.close as (...x: unknown[]) => Promise<void>).call(target, id, ...rest))
+          : Reflect.get(target, key).bind(target),
+    });
+    await w.module.onCron!({ ...c, repos: { ...c.repos, incidents } }, new Date(at));
+    const status = Object.fromEntries((w.db.sqlite.prepare('SELECT id, status FROM incidents').all() as { id: string; status: string }[]).map((r) => [r.id, r.status]));
+    expect(status[ids[0]!]).toBe('open');
+    expect(status[ids[1]!]).toBe('closed');
+    await w.tick(hour(27.1));
+    expect((w.db.sqlite.prepare("SELECT COUNT(*) AS n FROM incidents WHERE status = 'closed'").get() as { n: number }).n).toBe(2);
+  });
+
+  it('groups events of the region within group_minutes into one incident, and splits after a gap', async () => {
+    const [a, b] = w.sources;
+    await w.deliver(await w.add(a!, hour(25), DEAD_END));
+    await w.deliver(await w.add(b!, new Date(Date.parse(hour(25)) + 4 * 60_000).toISOString(), DEAD_END));
+    await w.deliver(await w.add(a!, new Date(Date.parse(hour(25)) + 30 * 60_000).toISOString(), NORMAL));
+    await w.deliver(await w.add(a!, new Date(Date.parse(hour(25)) + 31 * 60_000).toISOString(), DEAD_END));
+    const incidents = w.events().map((e) => e.incident_id);
+    expect(incidents[0]).toBe(incidents[1]);
+    expect(incidents[2]).not.toBe(incidents[0]);
+  });
+});
+
+describe('LOSS baseline cutoff (coarse first-round readings)', () => {
+  // The first 6 rounds read 66.7% (3 packets per hop), later rounds 0%.
+  const coarse = (h: number) => (h < 6 ? 66.7 : 0);
+
+  it('without detect.loss.baseline_since the coarse readings raise the threshold', async () => {
+    const w = await world();
+    await learned(w, { lossPct: coarse });
+    expect((await w.repos.baselines.get(w.sources[0]!, TARGET, 0))!.lossPct.p95).toBe(66.7);
+    await w.deliver(await w.add(w.sources[0]!, hour(25), NORMAL, { lossPct: 33.3 }));
+    expect(w.events()).toEqual([]);
+  });
+
+  it('with the cutoff set they are left out, and 33.3% loss is LOSS', async () => {
+    const w = await world();
+    await w.repos.settings.set(LOSS_BASELINE_SINCE_KEY, hour(6), 'test', SEED_AT);
+    await learned(w, { lossPct: coarse });
+    const b = (await w.repos.baselines.get(w.sources[0]!, TARGET, 0))!;
+    expect(b.lossPct.p95).toBe(0);
+    expect(b.sampleCount).toBe(24);
+    await w.deliver(await w.add(w.sources[0]!, hour(25), NORMAL, { lossPct: 33.3 }));
+    expect(w.events().map((e) => e.type)).toEqual(['LOSS']);
+  });
+
+  it('ignores an invalid cutoff', async () => {
+    const w = await world();
+    await w.repos.settings.set(LOSS_BASELINE_SINCE_KEY, 'yesterday', 'test', SEED_AT);
+    await learned(w, { lossPct: coarse });
+    expect((await w.repos.baselines.get(w.sources[0]!, TARGET, 0))!.lossPct.p95).toBe(66.7);
+  });
+});
+
+describe('enrichment in the consumer', () => {
+  it('re-points a sample whose target hop origin moved, and the shift is detected on the enriched path', async () => {
+    const flip = Date.parse(hour(24.5));
+    const w = await world({ origins: (a, t) => (a === ADDR ? (Date.parse(t) < flip ? OLD : NEW) : null) });
+    await learned(w);
+    // The probe still reports the old origin for the target hop.
+    const m = await w.add(w.sources[0]!, hour(25), NORMAL);
+    await w.deliver(m);
+    const s = (await w.repos.samples.get((m as { sampleId: number }).sampleId))!;
+    const p = (await w.repos.paths.get(s.pathId!))!;
+    expect(p.hops[p.hops.length - 1]!.asn).toBe(NEW);
+    expect(p.id).not.toBe((m as { pathId: number }).pathId);
+    expect(w.events().map((e) => e.type)).toEqual(['AS_PATH_SHIFT']);
+  });
+});
+
+describe('bgp.ingested', () => {
+  it('ignores streamed updates (rules read polled states)', async () => {
+    const w = await world();
+    const ids = await w.repos.bgpUpdates.insertBatch([
+      { messageKey: 'k1', observedAt: hour(1), collector: 'rrc00', peerAsn: 64508, peerAddress: null, prefix: '192.0.2.0/24', kind: 'announce', asPath: [64508, OLD, NEW], regionId: w.regionId },
+    ]);
+    const m = makeMessage('bgp.ingested', { id: 'u1', emittedAt: hour(1), campaignId: CAMPAIGN, kind: 'updates', prefix: '192.0.2.0/24', regionId: w.regionId, updateIds: ids });
+    expect(await w.deliver(m)).toBe(0);
+    expect(w.events()).toEqual([]);
+  });
+
+  it('raises ORIGIN_CHANGE and MOAS from consecutive states and anchors the incident on ORIGIN_CHANGE', async () => {
+    const w = await world();
+    const state = async (at: string, origins: { asn: number; peerShare: number }[]) => {
+      const id = await w.repos.bgpStates.insert({
+        prefix: '192.0.2.0/24',
+        regionId: w.regionId,
+        polledAt: at,
+        origins,
+        distinctPathCount: 10,
+        peerCount: 40,
+        collectorCount: 8,
+        campaignAsnPresent: origins.some((o) => o.asn === NEW),
+        campaignAsnsSeen: origins.some((o) => o.asn === NEW) ? [NEW] : [],
+        rawKey: null,
+      });
+      return w.deliver(makeMessage('bgp.ingested', { id: `s${id}`, emittedAt: at, campaignId: CAMPAIGN, kind: 'state', prefix: '192.0.2.0/24', regionId: w.regionId, bgpStateId: id }));
+    };
+    await state(hour(1), [{ asn: OLD, peerShare: 1 }]);
+    await state(hour(2), [{ asn: NEW, peerShare: 0.5 }, { asn: OLD, peerShare: 0.5 }]);
+    expect(w.events().map((e) => e.type).sort()).toEqual(['MOAS', 'ORIGIN_CHANGE']);
+    const inc = w.db.sqlite.prepare('SELECT anchor_event_id FROM incidents').get() as { anchor_event_id: string };
+    expect(w.events().find((e) => e.id === inc.anchor_event_id)!.type).toBe('ORIGIN_CHANGE');
+  });
+});
+
+describe('D1 query budget', () => {
+  it('worst-case sample.ingested (enrichment re-point, three events, new incident) stays within 50 x cost < 1,000', async () => {
+    const flip = Date.parse(hour(24.5));
+    const w = await world({ origins: (a, t) => (a === ADDR ? (Date.parse(t) < flip ? OLD : NEW) : null) });
+    await learned(w);
+    // A new AS path (after enrichment), lossy and slow: AS_PATH_SHIFT + LOSS + LATENCY.
+    const cost = await w.deliver(await w.add(w.sources[0]!, hour(25), SHIFTED, { lossPct: 50, rttMs: 100 }));
+    expect(w.events().map((e) => e.type).sort()).toEqual(['AS_PATH_SHIFT', 'LATENCY', 'LOSS']);
+    // Includes the per-batch settings read and the uncached target read.
+    console.log('detector worst-case sample.ingested D1 queries', cost);
+    expect(cost).toBeLessThanOrEqual(18);
+    expect(cost * 50).toBeLessThan(1000);
+  });
+
+  it('a quiet baseline-mode sample costs a handful of reads, and a batch shares target and settings reads', async () => {
+    const w = await world();
+    await learned(w);
+    const ctx = w.ctx();
+    const costs: number[] = [];
+    for (const s of w.sources) costs.push(await w.deliver(await w.add(s, hour(25), NORMAL), ctx));
+    console.log('detector quiet sample.ingested D1 queries', costs);
+    expect(costs[0]).toBeLessThanOrEqual(6);
+    expect(Math.max(...costs.slice(1))).toBeLessThanOrEqual(4);
+  });
+
+  it('spreads daily recomputes: each pair has one minute slot per day', () => {
+    const pairs = Array.from({ length: 440 }, (_, i) => [`src-${i % 22}`, `target-${Math.floor(i / 22)}`] as const);
+    const perSlot = new Map<number, number>();
+    for (const [s, t] of pairs) perSlot.set(slotOf(s, t, 1440), (perSlot.get(slotOf(s, t, 1440)) ?? 0) + 1);
+    expect([...perSlot.values()].reduce((a, b) => a + b, 0)).toBe(440);
+    expect(Math.max(...perSlot.values())).toBeLessThanOrEqual(5);
+  });
+});
