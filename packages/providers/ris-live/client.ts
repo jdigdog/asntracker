@@ -114,11 +114,11 @@ export class RisLiveProvider implements BgpStreamProvider {
     let lastHeard = this.now().getTime();
     const idleMs = this.options.idleMs ?? DEFAULT_IDLE_MS;
 
-    const finish = (reason: string, gap: boolean) => {
+    const finish = (reason: string, gap: boolean, startedAt: number = this.now().getTime()) => {
       if (closed) return;
       closed = true;
       this.timers.clearInterval(pinger);
-      if (gap) call(() => handlers.onGap({ startedAt: this.now().toISOString(), reason }));
+      if (gap) call(() => handlers.onGap({ startedAt: new Date(startedAt).toISOString(), reason }));
       call(() => handlers.onClose(reason));
     };
 
@@ -144,7 +144,8 @@ export class RisLiveProvider implements BgpStreamProvider {
     const pinger = this.timers.setInterval(() => {
       if (closed) return;
       if (this.now().getTime() - lastHeard > idleMs) {
-        finish(`no message for ${Math.round(idleMs / 1000)} s`, true);
+        // Nothing has been received since lastHeard, so the gap starts there.
+        finish(`no message for ${Math.round(idleMs / 1000)} s`, true, lastHeard);
         try {
           ws.close(1000, 'idle');
         } catch {

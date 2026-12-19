@@ -28,7 +28,7 @@ interface Harness {
   settle(): Promise<void>;
 }
 
-async function harness(start: string, opts: { maxBatch?: number } = {}): Promise<Harness> {
+async function harness(start: string, opts: { maxBatch?: number; maxBuffer?: number } = {}): Promise<Harness> {
   const db = createTestDb();
   let n = 0;
   const repos = createRepositories(db, { newId: () => `gap-${++n}` });
@@ -86,6 +86,18 @@ async function watch(repos: Repositories, prefixRegions: Record<string, string>)
     });
   }
 }
+
+const row = (messageKey: string, observedAt: string): BgpUpdateInput => ({
+  messageKey,
+  observedAt,
+  collector: 'rrc00',
+  peerAsn: 3356,
+  peerAddress: null,
+  prefix: '52.129.96.0/24',
+  kind: 'announce',
+  asPath: [3356, 16509],
+  regionId: null,
+});
 
 const strip = ({ id: _id, ...rest }: { id: number } & BgpUpdateInput) => rest;
 const allUpdates = (repos: Repositories, prefix: string) =>
@@ -173,10 +185,71 @@ describe('stream listener: resilience', () => {
     gap = (await h.repos.coverageGaps.listForRange({ from: '2027-01-09T17:00:00Z', to: '2027-01-09T18:00:00Z' }, 'stream'))[0]!;
     expect(gap.endedAt).toBe('2027-01-09T17:10:03.000Z');
 
-    // After a successful connect the back-off starts again from the base delay.
+    // After a connection that stayed up, the back-off starts again from the base delay.
+    h.clock.set('2027-01-09T17:20:00Z');
     h.stream.current!.drop('again', '2027-01-09T17:20:00.000Z');
     await h.settle();
     expect(h.timers.pending()).toEqual([{ ms: DEFAULTS.backoffBaseMs }]);
+  });
+
+  it('a server that accepts and then drops the socket at once gets a growing back-off', async () => {
+    const delays: number[] = [];
+    for (let i = 0; i < 4; i++) {
+      h.stream.current!.drop('accepted then closed', h.clock.now().toISOString());
+      await h.settle();
+      const [pending] = h.timers.pending();
+      delays.push(pending!.ms);
+      h.clock.set(new Date(h.clock.now().getTime() + pending!.ms).toISOString());
+      h.timers.runAll();
+      await h.settle();
+    }
+    expect(delays).toEqual([1, 2, 4, 8].map((k) => k * DEFAULTS.backoffBaseMs));
+  });
+
+  it('updates arriving reset the back-off even on a short connection', async () => {
+    h.stream.current!.drop('first', '2027-01-09T17:00:00.000Z');
+    await h.settle();
+    h.timers.runAll();
+    await h.settle();
+    h.stream.current!.emit([row('rrc00:x:52.129.96.0/24:announce', '2027-01-09T17:00:01.000Z')]);
+    h.stream.current!.drop('second', '2027-01-09T17:00:02.000Z');
+    await h.settle();
+    expect(h.timers.pending()).toContainEqual({ ms: DEFAULTS.backoffBaseMs });
+  });
+
+  it('a buffer overflow records a closed gap covering only the dropped rows', async () => {
+    h = await harness('2027-01-09T17:00:00Z', { maxBuffer: 5 });
+    await h.arm();
+    await h.settle();
+    h.repos.bgpUpdates.insertBatch = async () => {
+      throw new Error('D1 unavailable');
+    };
+    h.stream.current!.emit(Array.from({ length: 8 }, (_, i) => row(`c:${i}:52.129.96.0/24:announce`, `2027-01-09T17:01:0${i}.000Z`)));
+    await h.settle();
+    const gaps = await h.repos.coverageGaps.listForRange({ from: '2027-01-09T17:00:00Z', to: '2027-01-09T18:00:00Z' }, 'stream');
+    expect(gaps).toEqual([
+      expect.objectContaining({ startedAt: '2027-01-09T17:01:00.000Z', endedAt: '2027-01-09T17:01:02.000Z', reason: 'buffer overflow: 3 updates dropped' }),
+    ]);
+    expect(await h.repos.coverageGaps.openGap('stream')).toBeNull();
+  });
+
+  it('rows that cannot be stored at stop are recorded as a gap, not lost silently', async () => {
+    h.repos.bgpUpdates.insertBatch = async () => {
+      throw new Error('D1 unavailable');
+    };
+    h.stream.current!.emit([row('c:1:52.129.96.0/24:announce', '2027-01-09T19:59:00.000Z'), row('c:2:52.129.96.0/24:announce', '2027-01-09T19:59:30.000Z')]);
+    await h.settle();
+    await h.alarm('2027-01-10T01:00:00Z'); // after the last 9 January window plus margin
+    await h.settle();
+    const gaps = await h.repos.coverageGaps.listForRange({ from: '2027-01-09T19:00:00Z', to: '2027-01-09T21:00:00Z' }, 'stream');
+    expect(gaps).toContainEqual(
+      expect.objectContaining({ startedAt: '2027-01-09T19:59:00.000Z', endedAt: '2027-01-09T19:59:30.000Z', reason: 'storing failed at stop: 2 updates lost' }),
+    );
+  });
+
+  it('the watchdog keeps the activity mark fresh on a quiet feed, so a restart gap is short', async () => {
+    await h.alarm('2027-01-09T17:30:00Z');
+    expect(h.state.data.get('lastActivityAt')).toBe('2027-01-09T17:30:00.000Z');
   });
 
   it('the watchdog alarm reconnects a listener whose socket is gone', async () => {

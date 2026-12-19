@@ -137,13 +137,19 @@ describe('stream subscription', () => {
     const timers = manualTimers();
     const provider = new RisLiveProvider({ connect: async () => socket, now: () => now, timers: timers.api, idleMs: 60_000 });
     const gaps: string[] = [];
+    const starts: string[] = [];
     const closes: string[] = [];
-    await provider.subscribe({ asnsInPath: [64500], prefixes: [] }, { onUpdates: () => {}, onGap: (g) => void gaps.push(g.reason), onClose: (r) => void closes.push(r) });
+    await provider.subscribe(
+      { asnsInPath: [64500], prefixes: [] },
+      { onUpdates: () => {}, onGap: (g) => void (gaps.push(g.reason), starts.push(g.startedAt)), onClose: (r) => void closes.push(r) },
+    );
     timers.tick();
     expect(socket.sent.at(-1)).toBe(JSON.stringify({ type: 'ping' }));
     now = new Date('2027-01-09T17:02:00Z');
     timers.tick();
     expect(gaps).toEqual(['no message for 60 s']);
+    // The gap starts when the socket last heard anything, not when the idle check noticed.
+    expect(starts).toEqual(['2027-01-09T17:00:00.000Z']);
     expect(closes).toHaveLength(1);
     expect(socket.closedWith?.reason).toBe('idle');
   });

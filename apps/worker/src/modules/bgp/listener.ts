@@ -50,6 +50,8 @@ export interface ListenerOptions {
   maxBuffer?: number;
   backoffBaseMs?: number;
   backoffMaxMs?: number;
+  /** A connection that lasts this long (or delivers updates) resets the reconnect back-off. */
+  stableMs?: number;
 }
 
 export const DEFAULTS = {
@@ -59,6 +61,7 @@ export const DEFAULTS = {
   maxBuffer: 5_000,
   backoffBaseMs: 1_000,
   backoffMaxMs: 60_000,
+  stableMs: 60_000,
 } as const;
 
 const KEY_CAMPAIGN = 'campaignId';
@@ -105,6 +108,8 @@ interface Session {
   connecting: boolean;
   stopping: boolean;
   attempts: number;
+  /** When the current socket was opened (epoch ms), or null while disconnected. */
+  connectedAt: number | null;
   reconnectTimer: unknown;
   /** When the pending reconnect should have run (epoch ms). */
   reconnectDueAt: number;
@@ -180,6 +185,33 @@ export function createStreamListener(options: ListenerOptions = {}): StreamListe
     return s.gapChain;
   }
 
+  /**
+   * Records a gap that is already over (rows dropped or lost), without touching the session's
+   * open outage gap. Serialised with the other gap writes.
+   */
+  function recordClosedGap(s: Session, startedAt: string, endedAt: string, reason: string): Promise<void> {
+    s.gapChain = s.gapChain.then(async () => {
+      try {
+        const gap = await s.ctx.repos.coverageGaps.open('stream', startedAt, reason.slice(0, 500));
+        await s.ctx.repos.coverageGaps.close(gap.id, endedAt < startedAt ? startedAt : endedAt);
+        s.ctx.log.warn('bgp: stream rows lost; gap recorded', { campaignId: s.campaignId, startedAt, endedAt, reason });
+      } catch (e) {
+        s.ctx.log.error('bgp: could not record stream gap', { error: String(e) });
+      }
+    });
+    return s.gapChain;
+  }
+
+  const span = (rows: readonly BgpUpdateInput[]) => {
+    let from = rows[0]!.observedAt;
+    let to = from;
+    for (const r of rows) {
+      if (r.observedAt < from) from = r.observedAt;
+      if (r.observedAt > to) to = r.observedAt;
+    }
+    return { from, to };
+  };
+
   /* ---------- buffering and writes ---------- */
 
   function ingest(s: Session, updates: BgpUpdateInput[]): void {
@@ -192,7 +224,8 @@ export function createStreamListener(options: ListenerOptions = {}): StreamListe
     }
     if (s.buffer.length > o.maxBuffer) {
       const dropped = s.buffer.splice(0, s.buffer.length - o.maxBuffer);
-      void openGap(s, dropped[0]!.observedAt, `buffer overflow: ${dropped.length} updates dropped`);
+      const { from, to } = span(dropped);
+      void recordClosedGap(s, from, to, `buffer overflow: ${dropped.length} updates dropped`);
     }
     if (s.buffer.length >= o.maxBatch) void flush(s);
     else if (s.buffer.length > 0) scheduleFlush(s, o.flushDelayMs);
@@ -232,8 +265,16 @@ export function createStreamListener(options: ListenerOptions = {}): StreamListe
       try {
         ids = await s.ctx.repos.bgpUpdates.insertBatch(batch);
       } catch (e) {
-        // Keep the rows; the next flush (timer or alarm) retries.
         s.ctx.log.error('bgp: storing stream updates failed', { rows: batch.length, error: String(e) });
+        if (s.stopping) {
+          // Final flush: nothing will retry these rows, so record them as a gap instead of
+          // dropping them silently.
+          const lost = s.buffer.splice(0, s.buffer.length);
+          const { from, to } = span(lost);
+          await recordClosedGap(s, from, to, `storing failed at stop: ${lost.length} updates lost`);
+          break;
+        }
+        // Keep the rows; the next flush (timer or alarm) retries.
         scheduleFlush(s, o.flushDelayMs);
         break;
       }
@@ -266,10 +307,16 @@ export function createStreamListener(options: ListenerOptions = {}): StreamListe
 
   function handlers(s: Session): StreamHandlers {
     return {
-      onUpdates: (updates) => ingest(s, updates),
+      onUpdates: (updates) => {
+        // Data is flowing: this connection is good, so the next drop starts back-off afresh.
+        if (updates.length > 0) s.attempts = 0;
+        ingest(s, updates);
+      },
       onGap: (gap) => openGap(s, gap.startedAt, gap.reason),
       onClose: (reason) => {
         s.subscription = null;
+        if (s.connectedAt !== null && s.ctx.clock.now().getTime() - s.connectedAt >= o.stableMs) s.attempts = 0;
+        s.connectedAt = null;
         if (s.stopping) return;
         s.ctx.log.warn('bgp: stream closed; reconnecting', { campaignId: s.campaignId, reason });
         scheduleReconnect(s);
@@ -299,7 +346,9 @@ export function createStreamListener(options: ListenerOptions = {}): StreamListe
         return;
       }
       s.subscription = sub;
-      s.attempts = 0;
+      // Back-off is reset only once the connection proves stable (see handlers), so a server
+      // that accepts and then drops the socket is retried with growing delays.
+      s.connectedAt = s.ctx.clock.now().getTime();
       await s.state.storage.put(KEY_RUNNING, true);
       await closeGap(s, s.ctx.clock.now().toISOString());
       s.ctx.log.info('bgp: stream connected', { campaignId: s.campaignId, asns: s.filter.asnsInPath.length, ranges: s.filter.prefixes.length });
@@ -331,6 +380,7 @@ export function createStreamListener(options: ListenerOptions = {}): StreamListe
       connecting: false,
       stopping: false,
       attempts: 0,
+      connectedAt: null,
       reconnectTimer: null,
       reconnectDueAt: 0,
       flushTimer: null,
@@ -389,6 +439,9 @@ export function createStreamListener(options: ListenerOptions = {}): StreamListe
           if (s.reconnectTimer === null) await connect(s);
         }
         if (s) await flush(s);
+        // Heartbeat: a restart gap starts at the last time the listener was known alive and
+        // connected, not at the last write (a quiet feed can go hours without one).
+        if (s?.subscription) await state.storage.put(KEY_ACTIVITY, now.toISOString());
       }
       await state.storage.setAlarm(now.getTime() + o.watchdogMs);
       return status(state, campaignId, true);
