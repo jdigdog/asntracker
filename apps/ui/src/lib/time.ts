@@ -6,6 +6,15 @@ export const DAY = 24 * HOUR;
 
 const pad = (n: number) => String(n).padStart(2, '0');
 
+/**
+ * Milliseconds for an ISO timestamp. Compare times with this, never as strings: the API may
+ * send the same instant as 2027-01-09T17:00:00Z or 2027-01-09T17:00:00.000Z.
+ */
+export const ms = (iso: string): number => Date.parse(iso);
+
+/** Sort comparator for ISO timestamps, oldest first. */
+export const byTime = (a: string, b: string): number => Date.parse(a) - Date.parse(b);
+
 export function toIso(ms: number): string {
   return new Date(ms).toISOString().replace('.000Z', 'Z');
 }

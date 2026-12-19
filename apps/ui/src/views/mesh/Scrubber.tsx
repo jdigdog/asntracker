@@ -2,13 +2,16 @@ import type { Region } from '@routemon/contracts';
 import { useEffect, useMemo, useState } from 'preact/hooks';
 import { useApp } from '../../app/context';
 import { Chart } from '../../components/Chart';
-import { fmtTime, HOUR, MINUTE, toIso } from '../../lib/time';
+import { fmtTime, HOUR, MINUTE, ms, toIso } from '../../lib/time';
 import type { Theme } from '../../theme/tokens';
+
+/** Does a region's window overlap the range? Compares parsed times. */
+const overlaps = (r: Region, from: string, to: string) => ms(r.windowEnd) >= ms(from) && ms(r.windowStart) <= ms(to);
 
 /** Scrubber chart: the selected range with each region's window shaded and the instant marked. */
 export function scrubberOption(t: Theme, from: string, to: string, at: string, regions: Region[]) {
   const windows = regions
-    .filter((r) => r.windowEnd >= from && r.windowStart <= to)
+    .filter((r) => overlaps(r, from, to))
     .map((r) => [
       { name: r.name, xAxis: r.windowStart, itemStyle: { color: t.window, borderColor: t.accent, borderWidth: 1, borderType: 'dashed' } },
       { xAxis: r.windowEnd },
@@ -59,7 +62,8 @@ export function Scrubber({ at, onChange, regions }: Props) {
   const option = useMemo(() => scrubberOption(theme, range.from, range.to, toIso(value), regions), [theme, range.from, range.to, value, regions]);
   const clamp = (ms: number) => Math.min(Math.max(ms, fromMs), Math.min(toMs, Date.parse(now)));
   const step = (ms: number) => onChange(toIso(clamp(Date.parse(at) + ms)));
-  const visible = regions.filter((r) => r.windowEnd >= range.from && r.windowStart <= range.to);
+  const visible = regions.filter((r) => overlaps(r, range.from, range.to));
+  const jumpTo = (r: Region) => onChange(ms(r.windowStart) > ms(range.from) ? r.windowStart : range.from);
 
   return (
     <section class="scrubber" aria-label="Time scrubber">
@@ -70,7 +74,7 @@ export function Scrubber({ at, onChange, regions }: Props) {
         onClick={(p) => {
           const name = p.name as string | undefined;
           const r = regions.find((x) => x.name === name);
-          if (r) onChange(r.windowStart > range.from ? r.windowStart : range.from);
+          if (r) jumpTo(r);
         }}
       />
       <div class="scrubber-controls">
@@ -109,7 +113,7 @@ export function Scrubber({ at, onChange, regions }: Props) {
         <ul class="window-list" aria-label="Region windows in this range">
           {visible.map((r) => (
             <li key={r.id}>
-              <button type="button" class="link-button" onClick={() => onChange(r.windowStart > range.from ? r.windowStart : range.from)}>
+              <button type="button" class="link-button" onClick={() => jumpTo(r)}>
                 {r.name}
               </button>{' '}
               <span class="muted">

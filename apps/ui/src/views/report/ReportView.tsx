@@ -3,14 +3,14 @@ import { call } from '../../api/client';
 import { useApp } from '../../app/context';
 import { ViewState } from '../../components/ViewState';
 import { asLabel } from '../../lib/paths';
-import { fmtDuration, fmtPct, fmtTime, minutesBetween } from '../../lib/time';
+import { byTime, fmtDuration, fmtPct, fmtTime, minutesBetween, ms } from '../../lib/time';
 import { useAsync } from '../../lib/useAsync';
 import { EVENT_LABEL } from '../timeline/model';
 
 /** Regions grouped into waves by the UTC date their window starts. */
 export function wavesOf(regions: Region[]): { id: string; regions: Region[] }[] {
   const by = new Map<string, Region[]>();
-  for (const r of [...regions].sort((a, b) => a.windowStart.localeCompare(b.windowStart) || a.name.localeCompare(b.name))) {
+  for (const r of [...regions].sort((a, b) => byTime(a.windowStart, b.windowStart) || a.name.localeCompare(b.name))) {
     const id = r.windowStart.slice(0, 10);
     by.set(id, [...(by.get(id) ?? []), r]);
   }
@@ -21,7 +21,7 @@ export function wavesOf(regions: Region[]): { id: string; regions: Region[] }[] 
 export function ReportView() {
   const { regions, regionsLoaded, route, go, now, link } = useApp();
   const waves = wavesOf(regions);
-  const started = waves.filter((w) => w.regions[0]!.windowStart <= now);
+  const started = waves.filter((w) => ms(w.regions[0]!.windowStart) <= ms(now));
   const wave = waves.find((w) => w.id === route.query.wave) ?? started[started.length - 1] ?? waves[0];
   const reports = useAsync(
     (signal) => (wave ? Promise.all(wave.regions.map((r) => call('getRegionReport', { path: { regionId: r.id }, signal }))) : Promise.resolve([])),
@@ -30,7 +30,7 @@ export function ReportView() {
 
   if (!regionsLoaded) return <ViewState kind="loading" title="Loading regions…" />;
   if (!wave) return <ViewState kind="empty" title="No windows in this campaign" />;
-  const future = wave.regions[0]!.windowStart > now;
+  const future = ms(wave.regions[0]!.windowStart) > ms(now);
 
   return (
     <div class="view view-report">

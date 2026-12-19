@@ -1,6 +1,6 @@
 import type { api } from '@routemon/contracts';
 import { asLabel } from '../../lib/paths';
-import { fmtTime } from '../../lib/time';
+import { byTime, fmtTime } from '../../lib/time';
 import type { Theme } from '../../theme/tokens';
 import { EVENT_LABEL, EVENT_MARK, type TimelineModel } from './model';
 
@@ -58,7 +58,7 @@ export function timelineOption(data: api.TimelineResponse, model: TimelineModel,
   const g0 = addGrid(ORIGIN_H, `BGP origins (% of peers) ${model.prefixes.join(', ')}`);
   xAxes.push({ ...xBase, gridIndex: g0 });
   yAxes.push({ ...yBase, gridIndex: g0, type: 'value', min: 0, max: 100, name: '%', nameTextStyle: { color: t.textMuted } });
-  const states = [...data.bgpLane.states].sort((a, b) => a.polledAt.localeCompare(b.polledAt));
+  const states = [...data.bgpLane.states].sort((a, b) => byTime(a.polledAt, b.polledAt));
   model.originAsns.forEach((asn, i) => {
     series.push({
       id: `bgp-origin-${asn}`,

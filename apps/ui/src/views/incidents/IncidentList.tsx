@@ -4,7 +4,7 @@ import { call } from '../../api/client';
 import { PARAM_ENUMS } from '../../api/generated';
 import { useApp } from '../../app/context';
 import { ViewState } from '../../components/ViewState';
-import { fmtDuration, fmtPct, fmtTime } from '../../lib/time';
+import { fmtDuration, fmtPct, fmtTime, ms, toIso } from '../../lib/time';
 import { EVENT_LABEL } from '../timeline/model';
 
 const PAGE = 25;
@@ -63,8 +63,8 @@ export function IncidentList() {
   };
 
   const regionName = new Map(regions.map((r) => [r.id, r.name]));
-  const firstWindow = regions.map((r) => r.windowStart).sort()[0];
-  const beforeWindows = !!firstWindow && now < firstWindow;
+  const firstWindow = regions.length ? Math.min(...regions.map((r) => ms(r.windowStart))) : null;
+  const beforeWindows = firstWindow !== null && ms(now) < firstWindow;
 
   return (
     <div class="view view-incidents">
@@ -100,7 +100,7 @@ export function IncidentList() {
       {status === 'ok' && items.length === 0 &&
         (beforeWindows ? (
           <ViewState kind="learning" title="Baselines are being learned">
-            <p>The first window opens {fmtTime(firstWindow)}. Incidents appear here once events are detected.</p>
+            <p>The first window opens {fmtTime(toIso(firstWindow!))}. Incidents appear here once events are detected.</p>
           </ViewState>
         ) : (
           <ViewState kind="empty" title="No incidents">

@@ -2,7 +2,7 @@ import { call } from '../../api/client';
 import { useApp } from '../../app/context';
 import { ViewState } from '../../components/ViewState';
 import { asLabel } from '../../lib/paths';
-import { fmtDuration, fmtPct, fmtTime, MINUTE, toIso } from '../../lib/time';
+import { byTime, fmtDuration, fmtPct, fmtTime, MINUTE, toIso } from '../../lib/time';
 import { useAsync } from '../../lib/useAsync';
 import { EVENT_LABEL } from '../timeline/model';
 
@@ -19,7 +19,7 @@ export function IncidentDetail() {
   const { incident: i, events } = r.data;
   const s = i.summary;
   const region = regions.find((x) => x.id === i.regionId);
-  const sorted = [...events].sort((a, b) => a.occurredAt.localeCompare(b.occurredAt));
+  const sorted = [...events].sort((a, b) => byTime(a.occurredAt, b.occurredAt));
   const end = i.closedAt ?? s?.closedAt ?? i.openedAt;
   const prefix = s?.prefixes[0];
 

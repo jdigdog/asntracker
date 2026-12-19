@@ -1,5 +1,6 @@
 import type { CoverageGap, Event, EventType, Source, Target, api } from '@routemon/contracts';
 import { pathLabels } from '../../lib/paths';
+import { byTime } from '../../lib/time';
 
 /** A run of consecutive usable samples on one AS path. */
 export interface PathSegment {
@@ -55,7 +56,7 @@ export function buildModel(
     const key = `${l.sourceId}|${l.targetId}`;
     const s = names.sources.get(l.sourceId);
     const t = names.targets.get(l.targetId);
-    const points = [...l.points].sort((a, b) => a.t.localeCompare(b.t));
+    const points = [...l.points].sort((a, b) => byTime(a.t, b.t));
     const segments: PathSegment[] = [];
     for (const p of points) {
       if (p.status !== 'ok' || p.reached === false) continue;
@@ -80,7 +81,7 @@ export function buildModel(
       points,
       segments,
       gaps: l.gaps,
-      events: data.events.filter((e) => e.sourceId === l.sourceId && e.targetId === l.targetId).sort((a, b) => a.occurredAt.localeCompare(b.occurredAt)),
+      events: data.events.filter((e) => e.sourceId === l.sourceId && e.targetId === l.targetId).sort((a, b) => byTime(a.occurredAt, b.occurredAt)),
       maxLossPct: losses.length ? Math.max(...losses) : null,
       unreachable: usable.filter((p) => p.reached === false).length,
     };
@@ -88,7 +89,7 @@ export function buildModel(
   // The selected pair first, then by title.
   lanes.sort((a, b) => Number(b.selected) - Number(a.selected) || a.title.localeCompare(b.title));
 
-  const states = [...data.bgpLane.states].sort((a, b) => a.polledAt.localeCompare(b.polledAt));
+  const states = [...data.bgpLane.states].sort((a, b) => byTime(a.polledAt, b.polledAt));
   const originChanges: OriginChange[] = [];
   const lastSig = new Map<string, string>();
   for (const s of states) {
@@ -101,7 +102,7 @@ export function buildModel(
   return {
     lanes,
     labels,
-    bgpEvents: data.events.filter((e) => e.sourceId === null).sort((a, b) => a.occurredAt.localeCompare(b.occurredAt)),
+    bgpEvents: data.events.filter((e) => e.sourceId === null).sort((a, b) => byTime(a.occurredAt, b.occurredAt)),
     originChanges,
     prefixes: [...new Set(states.map((s) => s.prefix))].sort(),
     originAsns: [...new Set(states.flatMap((s) => s.origins.map((o) => o.asn)))].sort((a, b) => a - b),
