@@ -1,0 +1,46 @@
+// @vitest-environment node
+import * as echarts from 'echarts';
+import { describe, expect, inject, it } from 'vitest';
+import { buildMockData } from '../mock/dataset';
+import { createMockServer } from '../mock/server';
+import { THEMES } from '../src/theme/tokens';
+import { sankeyOption } from '../src/views/drill/DrillView';
+import { scrubberOption } from '../src/views/mesh/Scrubber';
+import { buildModel } from '../src/views/timeline/model';
+import { timelineOption, timelineHeight } from '../src/views/timeline/options';
+import type { api } from '@routemon/contracts';
+
+/** The real ECharts (server-side SVG render) accepts every option the views build. */
+describe('ECharts renders the view options', () => {
+  const data = buildMockData(inject('scenarios'));
+  const server = createMockServer(data);
+  const region = data.regions.find((r) => data.samples.some((s) => s.regionId === r.id))!;
+  const render = (option: object, height: number) => {
+    const chart = echarts.init(null, null, { renderer: 'svg', ssr: true, width: 1000, height });
+    chart.setOption(option as echarts.EChartsCoreOption);
+    const svg = chart.renderToSVGString();
+    chart.dispose();
+    return svg;
+  };
+
+  for (const theme of Object.values(THEMES)) {
+    it(`timeline (${theme.name})`, async () => {
+      const from = new Date(Date.parse(region.windowStart) - 3_600_000).toISOString();
+      const to = new Date(Date.parse(region.windowEnd) + 3_600_000).toISOString();
+      const res = await server.handle({ method: 'GET', url: `/api/regions/${encodeURIComponent(region.id)}/timeline?from=${from}&to=${to}` });
+      const tl = res.body as api.TimelineResponse;
+      const model = buildModel(tl, { sources: new Map(data.sources.map((s) => [s.id, s])), targets: new Map(data.targets.map((t) => [t.id, t])) }, {});
+      const svg = render(timelineOption(tl, model, theme), timelineHeight(model.lanes.length));
+      expect(svg).toContain('<svg');
+      expect(svg).toContain('P1');
+      expect(svg).toContain('window');
+    });
+
+    it(`scrubber and sankey (${theme.name})`, async () => {
+      expect(render(scrubberOption(theme, new Date(Date.parse(data.now) - 10 * 3_600_000).toISOString(), data.now, data.now, data.regions), 74)).toContain(region.name);
+      const prefix = data.watchedPrefixes[0]!.prefix;
+      const res = await server.handle({ method: 'GET', url: `/api/bgp/as-paths?prefix=${encodeURIComponent(prefix)}&from=${region.windowStart}&to=${region.windowEnd}` });
+      expect(render(sankeyOption(res.body as api.AsPathsResponse, theme), 300)).toContain(`AS${region.asn}`);
+    });
+  }
+});
