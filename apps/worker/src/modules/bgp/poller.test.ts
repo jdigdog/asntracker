@@ -179,6 +179,13 @@ describe('region mapping', () => {
   });
 });
 
+/** Every prefix the poller considers: active watch-list rows plus the published ranges. */
+async function candidates(h: Harness): Promise<Set<string>> {
+  const rows = (await h.repos.watchedPrefixes.list(CAMPAIGN)).filter((w) => w.active).map((w) => w.prefix);
+  const campaign = await h.repos.campaigns.get(CAMPAIGN);
+  return new Set([...rows, ...campaign!.publishedRanges.map((r) => r.prefix)]);
+}
+
 describe('poller', () => {
   it('polls every watched prefix at baseline, stores a state and emits bgp.ingested for each', async () => {
     const [report] = await h.tick('2026-12-18T00:00:00Z');
@@ -239,12 +246,40 @@ describe('poller', () => {
     expect(h.provider.routeCalls.length).toBe(PUBLISHED + WITHIN.length - 1);
   });
 
-  it(`polls at most ${MAX_POLLS_PER_TICK} prefixes per tick`, async () => {
+  it(`polls at most ${MAX_POLLS_PER_TICK} prefixes per tick, and spreads the excess over the next minutes`, async () => {
     const many = Array.from({ length: 40 }, (_, i) => `52.129.${96 + (i >> 4)}.${(i & 15) * 16}/28`);
     h.provider.within.set(RANGE, [RANGE, ...many]);
-    const [report] = await h.tick('2026-12-18T00:00:00Z');
+    const [first] = await h.tick('2026-12-18T00:00:00Z');
     expect(h.provider.routeCalls).toHaveLength(MAX_POLLS_PER_TICK);
-    expect(report?.skippedOverCap).toBe(PUBLISHED + 40 - MAX_POLLS_PER_TICK);
+    expect(first?.skippedOverCap).toBe(0);
+    const watched = await candidates(h);
+    expect(watched.size).toBe(PUBLISHED + 40);
+    // The rest of the period's prefixes poll on the next minute; nothing is left out.
+    await h.tick('2026-12-18T00:01:00Z');
+    expect(new Set(h.provider.routeCalls)).toEqual(watched);
+    // And the next period polls the same split again.
+    h.provider.routeCalls.length = 0;
+    await h.tick('2026-12-18T00:15:00Z');
+    expect(h.provider.routeCalls).toHaveLength(MAX_POLLS_PER_TICK);
+    await h.tick('2026-12-18T00:16:00Z');
+    expect(new Set(h.provider.routeCalls)).toEqual(watched);
+  });
+
+  it('rotates the cap when every prefix is due every minute, so none is starved', async () => {
+    const many = Array.from({ length: 70 }, (_, i) => `52.129.${96 + (i >> 4)}.${(i & 15) * 16}/28`);
+    h.provider.within.set(RANGE, [RANGE, ...many]);
+    await h.tick('2026-12-18T00:00:00Z');
+    const watched = [...(await candidates(h))];
+    expect(watched.length).toBeGreaterThan(2 * MAX_POLLS_PER_TICK);
+    // Window watch: unassigned prefixes follow the one-minute cadence.
+    h.provider.routeCalls.length = 0;
+    const ticks = Math.ceil(watched.length / MAX_POLLS_PER_TICK);
+    for (let i = 0; i < ticks; i++) {
+      const [r] = await h.tick(new Date(Date.parse('2027-01-09T16:01:00Z') + i * 60_000).toISOString());
+      expect(r?.polled).toBe(MAX_POLLS_PER_TICK);
+      expect(r?.skippedOverCap).toBe(watched.length - MAX_POLLS_PER_TICK);
+    }
+    expect(new Set(h.provider.routeCalls)).toEqual(new Set(watched));
   });
 
   it('on 429 stops the tick, records a poll gap with the retry time, and backs off', async () => {
@@ -304,7 +339,7 @@ describe('poller', () => {
       return h.queries.n;
     };
     // Settings are cached by this test's reader; in the worker each invocation reads them once (+1).
-    expect(await count('2026-12-18T00:31:00Z')).toBeLessThanOrEqual(2); // campaigns, regions
+    expect(await count('2026-12-18T00:31:00Z')).toBeLessThanOrEqual(4); // campaigns, regions, open gap, watched list
     // + open gap, watched list, and per prefix: latest + insert
     expect(await count('2026-12-18T00:45:00Z')).toBeLessThanOrEqual(4 + 2 * prefixes);
     // + targets, samples, re-list, and per refreshed range: latest + upsert per prefix, deactivate

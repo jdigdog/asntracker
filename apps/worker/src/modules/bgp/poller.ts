@@ -22,6 +22,10 @@ import { MAX_REFRESH_RANGES_PER_TICK, refreshWatchList, staleRanges } from './wa
  * prefix follows the fastest mode any region is in. Every poll stores one bgp_state row and
  * emits bgp.ingested. Raising events is the detector's job.
  *
+ * When a cadence has more prefixes than the per-tick cap, they are spread over the first minutes
+ * of the period, and any remaining excess rotates every tick (see selectDue), so no prefix is
+ * starved by the cap.
+ *
  * Bounds: at most MAX_POLLS_PER_TICK calls per tick, POLL_CONCURRENCY at a time, each with the
  * provider's timeout. A rate-limit answer stops the tick and opens a "poll" coverage gap that
  * holds the retry time; no poll runs until then. The gap closes on the next successful poll.
@@ -53,6 +57,52 @@ export function pollPeriod(mode: RegionMode, s: PollSettings): number {
 export function prefixPeriod(regionId: string | null, modes: ReadonlyMap<string, RegionMode>, s: PollSettings): number {
   if (regionId !== null) return pollPeriod(modes.get(regionId) ?? 'baseline', s);
   return Math.min(pollPeriod('baseline', s), ...[...modes.values()].map((m) => pollPeriod(m, s)));
+}
+
+/* ---------- per-prefix scheduling ---------- */
+
+const minuteOf = (tick: Date) => Math.floor(tick.getTime() / 60_000);
+
+export interface DueCandidate {
+  prefix: string;
+  period: number;
+}
+
+/**
+ * Picks this tick's polls. Prefixes sharing a period are ranked by prefix; rank i gets the
+ * minute offset floor(i / cap) inside the period, so a period with more prefixes than the cap is
+ * spread over the first minutes of the period instead of everything past the cap being dropped.
+ * With at most `cap` prefixes per period every prefix polls on the period boundary, as before.
+ *
+ * When the due set still exceeds the cap (mixed periods, or a one-minute window cadence where
+ * every prefix is due every minute), the order rotates by `cap` ranks each minute, so the cap
+ * walks the whole list in ceil(n / cap) ticks and no prefix is starved.
+ */
+export function selectDue<T extends DueCandidate>(candidates: readonly T[], tick: Date, cap: number): { due: T[]; run: T[] } {
+  const minute = minuteOf(tick);
+  const c = Math.max(1, cap);
+  const byPeriod = new Map<number, T[]>();
+  for (const d of candidates) {
+    if (!(d.period > 0)) continue;
+    const list = byPeriod.get(d.period) ?? [];
+    list.push(d);
+    byPeriod.set(d.period, list);
+  }
+  const due: T[] = [];
+  for (const [period, list] of byPeriod) {
+    const p = Math.floor(period);
+    list.sort((a, b) => a.prefix.localeCompare(b.prefix));
+    list.forEach((d, i) => {
+      if ((((minute - Math.floor(i / c)) % p) + p) % p === 0) due.push(d);
+    });
+  }
+  const all = [...candidates].map((d) => d.prefix).sort();
+  const n = all.length;
+  const rank = new Map(all.map((p, i) => [p, i] as const));
+  const start = n === 0 ? 0 : (minute * c) % n;
+  const key = (d: T) => ((rank.get(d.prefix) ?? 0) - start + n) % n;
+  due.sort((a, b) => key(a) - key(b));
+  return { due, run: due.slice(0, c) };
 }
 
 /* ---------- rate-limit back-off, persisted in the open poll gap ---------- */
@@ -105,10 +155,6 @@ export async function pollCampaign(ctx: ModuleContext, campaign: Campaign, tick:
   const regions: Region[] = await ctx.repos.regions.listByCampaign(campaign.id);
   const modes = regionModes(regions, tick, settings);
 
-  // Cheap exit on most ticks: nothing can be due unless one of the active periods divides now.
-  const periods = new Set([pollPeriod('baseline', settings), ...[...modes.values()].map((m) => pollPeriod(m, settings))]);
-  if (![...periods].some((p) => isDue(tick, p))) return null;
-
   const report: PollReport = {
     campaignId: campaign.id,
     due: 0,
@@ -152,12 +198,14 @@ export async function pollCampaign(ctx: ModuleContext, campaign: Campaign, tick:
       candidates.set(r.prefix, { campaignId: campaign.id, prefix: r.prefix, parentRange: r.prefix, regionId: null, origin: 'published', firstSeenAt: at, lastSeenAt: at, active: true });
     }
   }
-  const due = [...candidates.values()]
-    .map((w) => ({ w, period: prefixPeriod(w.regionId, modes, settings) }))
-    .filter((d) => isDue(tick, d.period))
-    .sort((a, b) => a.period - b.period || a.w.prefix.localeCompare(b.w.prefix));
+  const selected = selectDue(
+    [...candidates.values()].map((w) => ({ w, prefix: w.prefix, period: prefixPeriod(w.regionId, modes, settings) })),
+    tick,
+    MAX_POLLS_PER_TICK,
+  );
+  const due = selected.due;
   report.due = due.length;
-  const run = rateLimitedAt ? [] : due.slice(0, MAX_POLLS_PER_TICK);
+  const run = rateLimitedAt ? [] : selected.run;
   report.skippedOverCap = rateLimitedAt ? 0 : due.length - run.length;
   if (report.skippedOverCap > 0) ctx.log.warn('bgp: poll cap reached; prefixes skipped this tick', { skipped: report.skippedOverCap, cap: MAX_POLLS_PER_TICK });
 
