@@ -81,9 +81,14 @@ export function matchPath(p: RoutePattern, method: string, pathname: string): Re
   const m = p.regex.exec(pathname);
   if (!m) return null;
   const out: Record<string, string> = {};
-  p.names.forEach((n, i) => {
-    out[n] = decodeURIComponent(m[i + 1]!);
-  });
+  for (let i = 0; i < p.names.length; i++) {
+    try {
+      out[p.names[i]!] = decodeURIComponent(m[i + 1]!);
+    } catch {
+      // A malformed percent escape names no resource: no match, so the request ends as a 404.
+      return null;
+    }
+  }
   return out;
 }
 

@@ -362,6 +362,24 @@ describe('Access check', () => {
     expect((await h.get('/api/me', h.admin)).body).toEqual({ user: ADMIN, role: 'admin' });
     expect((await h.get(`/api/incidents`, null)).status).toBe(200);
   });
+
+  it('hides admin notes and override reasons from anonymous readers of the mesh', async () => {
+    const h = await harness();
+    await h.ctx.repos.settings.set(PUBLIC_READ_KEY, true, 'test', NOW);
+    const t = (await h.ctx.repos.targets.list({ campaignId: h.ids.campaignId })).items[0]!;
+    await h.ctx.repos.targets.update(t.id, { notes: 'internal note', overrideReason: 'vendor ticket 123' });
+    const path = `/api/mesh${q({ campaignId: h.ids.campaignId, at: '2027-01-09T17:30:00Z' })}`;
+    const anon = (await h.get(path, null)).body;
+    expect(anon.targets.every((x: { notes: unknown; overrideReason: unknown }) => x.notes === null && x.overrideReason === null)).toBe(true);
+    const signedIn = (await h.get(path, h.admin)).body;
+    expect(signedIn.targets.find((x: { id: string }) => x.id === t.id)).toMatchObject({ notes: 'internal note', overrideReason: 'vendor ticket 123' });
+  });
+
+  it('leaves a malformed percent escape unmatched (the runtime answers 404) instead of throwing', async () => {
+    const h = await harness();
+    // Status 0: the module declined the request, so the runtime's 404 applies.
+    expect((await h.get('/api/incidents/%E0%A4%A', h.admin)).status).toBe(0);
+  });
 });
 
 describe('D1 query budget', () => {

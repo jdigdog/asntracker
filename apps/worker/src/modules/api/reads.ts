@@ -171,7 +171,9 @@ export async function mesh(r: ReadCtx): Promise<api.MeshResponse> {
       });
     }
   }
-  return { campaignId: campaign.id, at, sources, targets, regions, cells };
+  // Admin notes and override reasons are free text written by admins: not for anonymous readers.
+  const shown = r.identity.authenticated ? targets : targets.map((t) => ({ ...t, notes: null, overrideReason: null }));
+  return { campaignId: campaign.id, at, sources, targets: shown, regions, cells };
 }
 
 function refIs(ref: EventRef | null, kind: EventRef['kind'], id: string | number): boolean {
