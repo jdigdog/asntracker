@@ -1,6 +1,7 @@
 import { SettingsSchema, api, isSettingKey, type Json, type ResourceRow, type Setting } from '@routemon/contracts';
 import { z } from 'zod';
 import { ADMIN_EMAILS_KEY, PUBLIC_READ_KEY } from './access';
+import { DOH_URL_KEY } from './net';
 import { HttpError, describeIssues, readJsonBody, unprocessable } from './http';
 import { rowSchemaFor, storageError, writeAudit, type HookContext, type ResourceRegistry } from './resources';
 
@@ -14,7 +15,21 @@ import { rowSchemaFor, storageError, writeAudit, type HookContext, type Resource
 const EXTENSION_SETTINGS: Record<string, z.ZodType> = {
   [ADMIN_EMAILS_KEY]: z.array(z.email()),
   [PUBLIC_READ_KEY]: z.boolean(),
+  [DOH_URL_KEY]: z.url({ protocol: /^https$/ }),
 };
+
+/**
+ * Refuses an admin list that would drop the caller's own address, so an admin cannot lock
+ * themselves (and possibly everyone) out. The first admin is set outside the API, by writing
+ * access.admin_emails directly into the settings table (wrangler d1 execute) or in the seed.
+ */
+function guardAdminEmails(key: string, value: Json, h: HookContext): void {
+  if (key !== ADMIN_EMAILS_KEY) return;
+  const list = Array.isArray(value) ? value.map((v) => String(v).toLowerCase()) : [];
+  if (!list.includes(h.identity.user.toLowerCase())) {
+    throw unprocessable(`value: ${ADMIN_EMAILS_KEY} must keep your own address (${h.identity.user}); ask another admin to remove it`);
+  }
+}
 
 export function settingValue(key: string, value: unknown): Json {
   const schema = isSettingKey(key) ? SettingsSchema.shape[key] : EXTENSION_SETTINGS[key];
@@ -28,6 +43,7 @@ export async function putSetting(key: string, request: Request, h: HookContext):
   const body = api.SettingPutRequest.safeParse(await readJsonBody(request));
   if (!body.success) throw unprocessable(describeIssues(body.error.issues));
   const value = settingValue(key, body.data.value);
+  guardAdminEmails(key, value, h);
   const before = await h.ctx.repos.settings.get(key);
   const after = await h.ctx.repos.settings.set(key, value, h.identity.user, h.now);
   await writeAudit(h, 'settings', 'settings', key, before?.value ?? null, after.value);
@@ -52,6 +68,13 @@ export async function exportConfig(registry: ResourceRegistry, h: HookContext): 
  * Validates the whole document first, then upserts rows by primary key and settings by key,
  * keeping the document's values (timestamps and authors included) so an export imported into an
  * empty database reproduces the same rows. Rows not in the document are left alone.
+ *
+ * Import restores a known-good export: rows are checked against the resource schema only. The
+ * per-write checks of a resource (for targets: hostname resolution, the published-range check
+ * and the learning state) are not run, because they need one network lookup per row.
+ *
+ * One audit row is always written, also when the import fails partway (it records what was
+ * written before the failure). It holds the before and after value of every setting changed.
  */
 export async function importConfig(registry: ResourceRegistry, request: Request, h: HookContext): Promise<api.ImportResponse> {
   const parsed = api.ConfigDocument.safeParse(await readJsonBody(request));
@@ -84,31 +107,56 @@ export async function importConfig(registry: ResourceRegistry, request: Request,
       throw unprocessable(`settings[${i}]: ${e instanceof Error ? e.message : String(e)}`);
     }
   });
-  if (total > IMPORT_MAX_ROWS) throw unprocessable(`resources: ${total} rows exceed the import limit of ${IMPORT_MAX_ROWS}`);
+  const keys = new Set<string>();
+  settings.forEach((s, i) => {
+    if (keys.has(s.key)) throw unprocessable(`settings[${i}]: duplicate key ${s.key}`);
+    keys.add(s.key);
+    guardAdminEmails(s.key, s.value, h);
+  });
+  if (total + settings.length > IMPORT_MAX_ROWS) {
+    throw unprocessable(`import: ${total} rows and ${settings.length} settings exceed the import limit of ${IMPORT_MAX_ROWS}`);
+  }
 
   const imported: Record<string, number> = {};
-  for (const { name, rows } of plan) {
-    const def = registry.get(name).definition;
-    const asClient = { ...def, idStrategy: 'client' as const };
-    for (const row of rows) {
-      const id = String(row[def.primaryKey]);
-      try {
-        if (await h.ctx.repos.resources.get(def, id)) await h.ctx.repos.resources.update(def, id, row);
-        else await h.ctx.repos.resources.create(asClient, row);
-      } catch (e) {
+  const changed: { key: string; before: Json | null; after: Json }[] = [];
+  let failure: unknown = null;
+  try {
+    for (const { name, rows } of plan) {
+      const def = registry.get(name).definition;
+      const asClient = { ...def, idStrategy: 'client' as const };
+      imported[name] = 0;
+      for (const row of rows) {
+        const id = String(row[def.primaryKey]);
         try {
-          storageError(e);
-        } catch (mapped) {
-          if (mapped instanceof HttpError) throw new HttpError(mapped.status, mapped.code, `resources.${name} ${id}: ${mapped.message}`);
-          throw mapped;
+          if (await h.ctx.repos.resources.get(def, id)) await h.ctx.repos.resources.update(def, id, row);
+          else await h.ctx.repos.resources.create(asClient, row);
+        } catch (e) {
+          try {
+            storageError(e);
+          } catch (mapped) {
+            if (mapped instanceof HttpError) throw new HttpError(mapped.status, mapped.code, `resources.${name} ${id}: ${mapped.message}`);
+            throw mapped;
+          }
         }
+        imported[name] += 1;
       }
     }
-    imported[name] = rows.length;
+    for (const s of settings) {
+      const before = await h.ctx.repos.settings.get(s.key);
+      await h.ctx.repos.settings.set(s.key, s.value, s.updatedBy, s.updatedAt);
+      if (JSON.stringify(before?.value ?? null) !== JSON.stringify(s.value)) changed.push({ key: s.key, before: before?.value ?? null, after: s.value });
+    }
+  } catch (e) {
+    failure = e;
   }
-  for (const s of settings) await h.ctx.repos.settings.set(s.key, s.value, s.updatedBy, s.updatedAt);
 
-  const result = { imported, settings: settings.length };
-  await writeAudit(h, 'import', 'config', null, { exportedAt: doc.exportedAt }, result);
-  return result;
+  const before: Json = { exportedAt: doc.exportedAt, settings: changed.map((c) => ({ key: c.key, value: c.before })) };
+  const after: Json = {
+    imported,
+    settings: changed.map((c) => ({ key: c.key, value: c.after })),
+    ...(failure !== null ? { failed: (failure instanceof Error ? failure.message : String(failure)).slice(0, 500) } : {}),
+  };
+  await writeAudit(h, 'import', 'config', null, before, after);
+  if (failure !== null) throw failure;
+  return { imported, settings: settings.length };
 }

@@ -7,7 +7,7 @@ import { beforeAll, describe, expect, it } from 'vitest';
 import { ADMIN_EMAILS_KEY } from './access';
 import { IMPORT_MAX_ROWS } from './config';
 import { ADMIN_ROUTES, createAdminModule, module } from './index';
-import { ResolveError, cidrContains } from './net';
+import { DOH_URL_KEY, ResolveError, cidrContains, dohResolver } from './net';
 import type { AdminResource } from './resources';
 import { TARGETS_DEFINITION, requestTime } from './targets';
 import {
@@ -281,6 +281,26 @@ describe('contract tests: every admin route against a fixture-seeded D1', () => 
     expect((await h.req('PUT', '/api/admin/settings/detect.loss.p95_plus_points', {})).status).toBe(422);
     expect((await h.req('PUT', `/api/admin/settings/${ADMIN_EMAILS_KEY}`, { value: ['not-an-email'] })).status).toBe(422);
     expect((await h.req('PUT', `/api/admin/settings/${ADMIN_EMAILS_KEY}`, { value: [ADMIN, 'second@example.net'] })).status).toBe(200);
+  });
+
+  it('an admin cannot remove their own address from access.admin_emails', async () => {
+    const h = await harness();
+    const before = h.audits();
+    const res = await h.req('PUT', `/api/admin/settings/${ADMIN_EMAILS_KEY}`, { value: ['second@example.net'] });
+    expect(res.status).toBe(422);
+    expect(res.body.error.message).toMatch(/your own address/);
+    expect((await h.req('PUT', `/api/admin/settings/${ADMIN_EMAILS_KEY}`, { value: [] })).status).toBe(422);
+    expect(h.audits()).toBe(before);
+    // Case does not matter.
+    expect((await h.req('PUT', `/api/admin/settings/${ADMIN_EMAILS_KEY}`, { value: [ADMIN.toUpperCase()] })).status).toBe(200);
+  });
+
+  it('the resolver endpoint is a setting; without it only IP-literal targets can be added', async () => {
+    const h = await harness();
+    expect((await h.req('PUT', `/api/admin/settings/${DOH_URL_KEY}`, { value: 'http://insecure.example.net/dns-query' })).status).toBe(422);
+    expect((await h.req('PUT', `/api/admin/settings/${DOH_URL_KEY}`, { value: 'https://resolver.example.net/dns-query' })).status).toBe(200);
+    const resolveWith = dohResolver();
+    await expect(resolveWith('a.example.net', { get: () => undefined as never, raw: () => undefined })).rejects.toThrow(/no resolver configured/);
   });
 
   it('config export and import', async () => {
@@ -560,6 +580,57 @@ describe('config export and import', () => {
     // A row that collides with another target's identity is a conflict.
     const clash = { ...doc, resources: { targets: [{ ...row, id: 'another-id' }] } };
     expect((await h.req('POST', '/api/admin/config/import', clash)).status).toBe(409);
+  });
+
+  it('refuses duplicate setting keys, counts settings toward the cap, and guards admin_emails', async () => {
+    const h = await harness();
+    const doc = (await h.req('GET', '/api/admin/config/export')).body;
+    const row = doc.resources.targets[0];
+    const s0 = doc.settings[0];
+    const cases: [string, unknown, RegExp][] = [
+      ['duplicate setting', { ...doc, settings: [...doc.settings, s0] }, /duplicate key/],
+      [
+        'rows plus settings over the cap',
+        { ...doc, resources: { targets: Array.from({ length: IMPORT_MAX_ROWS - doc.settings.length + 1 }, (_, i) => ({ ...row, id: `t${i}`, host: `h${i}.example.net` })) } },
+        /import limit/,
+      ],
+      [
+        'drops the importer from admin_emails',
+        { ...doc, settings: doc.settings.map((s: { key: string }) => (s.key === ADMIN_EMAILS_KEY ? { ...s, value: ['other@example.net'] } : s)) },
+        /your own address/,
+      ],
+    ];
+    for (const [label, body, message] of cases) {
+      const res = await h.req('POST', '/api/admin/config/import', body);
+      expect(res.status, label).toBe(422);
+      expect(res.body.error.message, label).toMatch(message);
+    }
+    expect(h.audits()).toBe(0);
+  });
+
+  it('a failure partway through still writes one audit row recording what was written', async () => {
+    const h = await harness();
+    const doc = (await h.req('GET', '/api/admin/config/export')).body;
+    const row = doc.resources.targets[0];
+    const fresh = { ...row, id: 'fresh-id', host: 'fresh.example.net' };
+    const clash = { ...row, id: 'another-id' };
+    const res = await h.req('POST', '/api/admin/config/import', { ...doc, resources: { targets: [fresh, clash] } });
+    expect(res.status).toBe(409);
+    const audit = h.db.sqlite.prepare(`SELECT action, "after" FROM audit_log`).all() as { action: string; after: string }[];
+    expect(audit).toHaveLength(1);
+    expect(audit[0]!.action).toBe('import');
+    expect(JSON.parse(audit[0]!.after)).toMatchObject({ imported: { targets: 1 }, failed: expect.stringMatching(/another-id/) });
+  });
+
+  it('the import audit row holds before and after of each changed setting', async () => {
+    const h = await harness();
+    const doc = (await h.req('GET', '/api/admin/config/export')).body;
+    const settings = doc.settings.map((s: { key: string; value: unknown }) => (s.key === 'api.max_page_size' ? { ...s, value: 123 } : s));
+    const old = doc.settings.find((s: { key: string }) => s.key === 'api.max_page_size').value;
+    expect((await h.req('POST', '/api/admin/config/import', { ...doc, settings })).status).toBe(200);
+    const audit = h.db.sqlite.prepare(`SELECT "before", "after" FROM audit_log WHERE action = 'import'`).get() as { before: string; after: string };
+    expect(JSON.parse(audit.before).settings).toEqual([{ key: 'api.max_page_size', value: old }]);
+    expect(JSON.parse(audit.after).settings).toEqual([{ key: 'api.max_page_size', value: 123 }]);
   });
 });
 
