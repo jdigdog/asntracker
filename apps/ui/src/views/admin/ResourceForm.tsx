@@ -1,13 +1,28 @@
-import type { Json, ResourceDefinition } from '@routemon/contracts';
+import type { FieldSchema, Json, ResourceDefinition, Sample, api } from '@routemon/contracts';
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { adminResource, ApiError, type Row } from '../../api/client';
 import { useApp } from '../../app/context';
 import { errorText, ViewState } from '../../components/ViewState';
 import { fmtMs, fmtPct, fmtTime } from '../../lib/time';
-import { FieldInput, fromFieldValue, toFieldValue, useReferenceOptions, type FieldValue } from './fields';
+import { FieldInput, fromFieldValue, mustGive, toFieldValue, useReferenceOptions, type FieldValue } from './fields';
 
-const POLL_MS = 800;
-const POLL_LIMIT = 60;
+/**
+ * Polling an action result: start fast, back off to a slow steady interval, and stop polling on
+ * its own after a while. The request id is kept, so "Check result" can ask again at any time;
+ * the server decides when a request has failed (the real API allows the collector's fetch
+ * attempts plus an hour of deferral).
+ */
+export const POLL = { firstMs: 1_000, factor: 2, maxMs: 30_000, autoForMs: 10 * 60_000 } as const;
+
+/** Delay before poll number `n` (0-based). */
+export const pollDelay = (n: number) => Math.min(POLL.firstMs * POLL.factor ** n, POLL.maxMs);
+
+/**
+ * The field that carries an override reason, when the resource declares one (targets:
+ * overrideReason). It is shown in the override box, not with the other fields, and sent flat
+ * under its own name, as the real targets handler reads it.
+ */
+const overrideFieldOf = (def: ResourceDefinition): FieldSchema | undefined => def.fields.find((f) => f.name === 'overrideReason' && !f.readOnly);
 
 /** Is this refusal one an override reason can lift? (e.g. address outside published ranges) */
 const needsOverride = (e: unknown) => e instanceof ApiError && e.status === 422 && /override/i.test(e.message);
@@ -21,6 +36,7 @@ export function ResourceForm({ def, defs, id }: { def: ResourceDefinition; defs:
   const [loadError, setLoadError] = useState<Error>();
   const [formError, setFormError] = useState<string | null>(null);
   const [override, setOverride] = useState<{ needed: boolean; reason: string }>({ needed: false, reason: '' });
+  const overrideField = overrideFieldOf(def);
   const [saving, setSaving] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const refs = useReferenceOptions(def, defs);
@@ -33,6 +49,7 @@ export function ResourceForm({ def, defs, id }: { def: ResourceDefinition; defs:
       (r) => {
         setRow(r);
         setValues(Object.fromEntries(def.fields.map((f) => [f.name, toFieldValue(f, r[f.name])])));
+        if (overrideField) setOverride({ needed: false, reason: String(r[overrideField.name] ?? '') });
         setStatus('ok');
       },
       (e: Error) => {
@@ -51,8 +68,12 @@ export function ResourceForm({ def, defs, id }: { def: ResourceDefinition; defs:
   if (status === 'error') return <ViewState kind="error" error={loadError} />;
   if (status === 'loading') return <ViewState kind="loading" title="Loading…" />;
 
-  const editable = def.fields.filter((f) => !f.readOnly);
+  const creating = !id;
+  const editable = def.fields.filter((f) => !f.readOnly && f !== overrideField);
   const readOnly = id ? def.fields.filter((f) => f.readOnly) : [];
+  const storedReason = overrideField && row ? String(row[overrideField.name] ?? '') : '';
+  // The box shows when the server asked for an override, or the row already carries one.
+  const showOverride = override.needed || storedReason !== '';
 
   const submit = async (e: Event) => {
     e.preventDefault();
@@ -61,21 +82,25 @@ export function ResourceForm({ def, defs, id }: { def: ResourceDefinition; defs:
     const body: Record<string, unknown> = {};
     try {
       for (const f of editable) {
-        const v = fromFieldValue(f, values[f.name] ?? '');
+        const v = fromFieldValue(f, values[f.name] ?? '', mustGive(f, creating));
         if (id && row) {
           if (JSON.stringify(v) !== JSON.stringify(row[f.name] ?? null)) body[f.name] = v;
-        } else if (v !== null) body[f.name] = v;
+        } else if (v !== null) body[f.name] = v; // left empty: the server fills or nulls it
       }
     } catch (err) {
       setFormError((err as Error).message);
       return;
     }
-    if (override.needed) {
-      if (override.reason.trim().length < 3) {
-        setFormError('Give a reason of at least 3 characters for the override.');
-        return;
-      }
-      body.override = { reason: override.reason.trim() };
+    const reason = override.reason.trim();
+    if (override.needed && reason.length < 3) {
+      setFormError('Give a reason of at least 3 characters for the override.');
+      return;
+    }
+    if (showOverride) {
+      if (overrideField) {
+        // One flat field, as the real API reads it; on edit only when it changed.
+        if (creating ? reason !== '' : reason !== storedReason) body[overrideField.name] = reason === '' ? null : reason;
+      } else if (reason !== '') body.override = { reason }; // the contract's TargetCreateRequest shape
     }
     if (id && Object.keys(body).length === 0) {
       setNotice('Nothing changed.');
@@ -85,7 +110,7 @@ export function ResourceForm({ def, defs, id }: { def: ResourceDefinition; defs:
     try {
       const saved = id ? await adminResource.update(def.name, id, body) : await adminResource.create(def.name, body);
       const savedId = String(saved[def.primaryKey] ?? id);
-      setOverride({ needed: false, reason: '' });
+      setOverride({ needed: false, reason: overrideField ? String(saved[overrideField.name] ?? '') : '' });
       if (!id) go(`/admin/${def.name}/${encodeURIComponent(savedId)}`);
       else {
         setRow(saved);
@@ -136,16 +161,37 @@ export function ResourceForm({ def, defs, id }: { def: ResourceDefinition; defs:
             field={f}
             value={values[f.name] ?? ''}
             readOnly={false}
+            creating={creating}
             options={f.type === 'reference' ? refs.get(f.references ?? '') : undefined}
             onChange={(v) => setValues((x) => ({ ...x, [f.name]: v }))}
           />
         ))}
-        {override.needed && (
+        {showOverride && (
           <fieldset class="override">
             <legend>Override with reason</legend>
-            <p>The server refused this value but allows an override. Say why it is correct; the reason is stored with the item and in the audit log.</p>
-            <label for="override-reason">Reason (required)</label>
-            <textarea id="override-reason" rows={2} required value={override.reason} onInput={(e) => setOverride({ needed: true, reason: (e.target as HTMLTextAreaElement).value })} />
+            {override.needed ? (
+              <p>The server refused this value but allows an override. Say why it is correct; the reason is stored with the item and in the audit log.</p>
+            ) : (
+              <p>This item is kept by an override. Change the reason here, or clear it once the override is no longer needed.</p>
+            )}
+            <label for="override-reason">
+              {overrideField ? `${overrideField.label}` : 'Reason'}
+              {override.needed ? ' (required)' : ''}
+            </label>
+            <textarea
+              id="override-reason"
+              name={overrideField?.name ?? 'override.reason'}
+              rows={2}
+              required={override.needed}
+              aria-describedby={overrideField?.help ? 'override-reason-help' : undefined}
+              value={override.reason}
+              onInput={(e) => setOverride((o) => ({ ...o, reason: (e.target as HTMLTextAreaElement).value }))}
+            />
+            {overrideField?.help && (
+              <p id="override-reason-help" class="help">
+                {overrideField.help}
+              </p>
+            )}
           </fieldset>
         )}
         {formError && (
@@ -184,62 +230,148 @@ export function ResourceForm({ def, defs, id }: { def: ResourceDefinition; defs:
   );
 }
 
-interface ActionSample {
-  sourceId?: string;
-  probe?: { city?: string | null; network?: string | null };
-  status?: string;
-  reached?: boolean | null;
-  lossPct?: number | null;
-  rttAvgMs?: number | null;
-  measuredAt?: string;
+/** An action result the panel can show as samples: the contract's test result shape. */
+function testResultOf(r: Record<string, Json> | undefined): api.TestResultResponse | null {
+  if (!r || typeof r.requestId !== 'string' || !Array.isArray(r.samples)) return null;
+  if (r.status !== 'pending' && r.status !== 'finished' && r.status !== 'failed') return null;
+  return r as unknown as api.TestResultResponse;
 }
 
-/** Runs a resource action (e.g. test) and polls its result when the server returns a request id. */
+type Phase = 'idle' | 'starting' | 'waiting' | 'paused' | 'done' | 'failed' | 'error';
+
+/**
+ * Runs a resource action (e.g. test). When the server answers with a request id, polls its
+ * result with back-off; after POLL.autoForMs it stops polling on its own but keeps the request
+ * id, and "Check result" asks again.
+ */
 function ActionPanel({ def, id, action }: { def: ResourceDefinition; id: string; action: string }) {
-  const [state, setState] = useState<{ phase: 'idle' | 'running' | 'done' | 'error'; result?: Record<string, Json>; error?: string }>({ phase: 'idle' });
+  const [phase, setPhase] = useState<Phase>('idle');
+  const [requestId, setRequestId] = useState<string | null>(null);
+  const [result, setResult] = useState<Record<string, Json> | undefined>();
+  const [error, setError] = useState<string | null>(null);
+  const [checking, setChecking] = useState(false);
   const live = useRef(true);
+  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const generation = useRef(0);
   useEffect(
     () => () => {
       live.current = false;
+      clearTimeout(timer.current);
     },
     [],
   );
 
+  /** One result read; returns true while the request is still pending. */
+  const check = async (rid: string, gen: number): Promise<boolean> => {
+    const r = (await adminResource.actionResult(def.name, id, action, rid)) as Record<string, Json>;
+    if (!live.current || gen !== generation.current) return false;
+    setResult(r);
+    setError(null);
+    if (r.status === 'pending') return true;
+    setPhase(r.status === 'failed' ? 'failed' : 'done');
+    return false;
+  };
+
+  const poll = (rid: string, gen: number, n: number, startedAt: number) => {
+    const delay = pollDelay(n);
+    if (Date.now() + delay - startedAt > POLL.autoForMs) return setPhase('paused');
+    timer.current = setTimeout(() => {
+      check(rid, gen).then(
+        (pending) => {
+          if (pending && live.current && gen === generation.current) poll(rid, gen, n + 1, startedAt);
+        },
+        (err: Error) => {
+          // A failed read does not lose the request: keep backing off.
+          if (!live.current || gen !== generation.current) return;
+          setError(errorText(err));
+          poll(rid, gen, n + 1, startedAt);
+        },
+      );
+    }, delay);
+  };
+
   const run = async () => {
-    setState({ phase: 'running' });
+    clearTimeout(timer.current);
+    const gen = ++generation.current;
+    setPhase('starting');
+    setResult(undefined);
+    setError(null);
+    setRequestId(null);
     try {
       const accepted = (await adminResource.action(def.name, id, action)) as Record<string, Json> | null;
-      const requestId = accepted && typeof accepted.requestId === 'string' ? accepted.requestId : null;
-      if (!requestId) return setState({ phase: 'done', result: accepted ?? {} });
-      for (let i = 0; i < POLL_LIMIT && live.current; i++) {
-        const r = (await adminResource.actionResult(def.name, id, action, requestId)) as Record<string, Json>;
-        if (r.status !== 'pending') return live.current && setState({ phase: r.status === 'failed' ? 'error' : 'done', result: r, error: r.status === 'failed' ? `The ${action} failed.` : undefined });
-        setState({ phase: 'running', result: r });
-        await new Promise((res) => setTimeout(res, POLL_MS));
+      if (!live.current || gen !== generation.current) return;
+      const rid = accepted && typeof accepted.requestId === 'string' ? accepted.requestId : null;
+      if (!rid) {
+        setResult(accepted ?? {});
+        return setPhase('done');
       }
-      if (live.current) setState({ phase: 'error', error: `No result yet for request ${requestId}; check again later.` });
+      setRequestId(rid);
+      setPhase('waiting');
+      poll(rid, gen, 0, Date.now());
     } catch (err) {
-      if (live.current) setState({ phase: 'error', error: errorText(err as Error) });
+      if (live.current) {
+        setError(errorText(err as Error));
+        setPhase('error');
+      }
     }
   };
 
-  const samples = (state.result?.samples ?? []) as unknown as ActionSample[];
+  /** "Check result": ask now, and if still pending resume polling from the fast end. */
+  const checkNow = async () => {
+    if (!requestId) return;
+    clearTimeout(timer.current);
+    const gen = ++generation.current;
+    setChecking(true);
+    try {
+      const pending = await check(requestId, gen);
+      if (pending && live.current && gen === generation.current) {
+        setPhase('waiting');
+        poll(requestId, gen, 0, Date.now());
+      }
+    } catch (err) {
+      if (live.current && gen === generation.current) {
+        setError(errorText(err as Error));
+        setPhase('paused');
+      }
+    } finally {
+      if (live.current) setChecking(false);
+    }
+  };
+
+  const test = testResultOf(result);
+  const samples: Sample[] = test?.samples ?? [];
   const label = action.charAt(0).toUpperCase() + action.slice(1);
+  const busy = phase === 'starting' || phase === 'waiting';
   return (
     <section class="card action-panel" aria-labelledby={`action-${action}`}>
       <h2 id={`action-${action}`}>{label}</h2>
       {action === 'test' && <p class="muted">Runs a one-off measurement from three sources. Results appear here; they are not used for baselines.</p>}
-      <button type="button" class="button" onClick={() => void run()} disabled={state.phase === 'running'}>
-        {state.phase === 'running' ? `${label} running…` : `Run ${action}`}
-      </button>
+      <div class="button-row">
+        <button type="button" class="button" onClick={() => void run()} disabled={busy}>
+          {busy ? `${label} running…` : `Run ${action}`}
+        </button>
+        {requestId && (
+          <button type="button" class="button" onClick={() => void checkNow()} disabled={checking}>
+            {checking ? 'Checking…' : 'Check result'}
+          </button>
+        )}
+      </div>
+      {requestId && <p class="muted small">Request {requestId}</p>}
       <div aria-live="polite">
-        {state.phase === 'running' && <p role="status">Waiting for results…</p>}
-        {state.phase === 'error' && (
+        {phase === 'starting' && <p role="status">Starting…</p>}
+        {phase === 'waiting' && <p role="status">Waiting for results. Checking again with growing intervals.</p>}
+        {phase === 'paused' && <p role="status">No result yet. Measurements can be deferred for up to an hour when the probe network is busy; use Check result to ask again.</p>}
+        {phase === 'failed' && (
           <p class="form-error" role="alert">
-            {state.error}
+            The {action} failed: no source returned a measurement.
           </p>
         )}
-        {state.phase === 'done' && samples.length === 0 && <p role="status">Done.</p>}
+        {error && (
+          <p class="form-error" role="alert">
+            {error}
+          </p>
+        )}
+        {phase === 'done' && samples.length === 0 && <p role="status">Done.</p>}
         {samples.length > 0 && (
           <table class="data-table">
             <caption>{label} results</caption>
@@ -252,9 +384,9 @@ function ActionPanel({ def, id, action }: { def: ResourceDefinition; id: string;
               </tr>
             </thead>
             <tbody>
-              {samples.map((s, i) => (
-                <tr key={i}>
-                  <td>{[s.probe?.city, s.probe?.network].filter(Boolean).join(' \u00b7 ') || s.sourceId}</td>
+              {samples.map((s) => (
+                <tr key={s.id}>
+                  <td>{[s.probe.city, s.probe.network].filter(Boolean).join(' \u00b7 ') || s.sourceId}</td>
                   <td>{s.status !== 'ok' ? `no result (${s.status})` : s.reached ? '\u2713 reached' : '\u2715 not reached'}</td>
                   <td>{fmtPct(s.lossPct)}</td>
                   <td>{fmtMs(s.rttAvgMs)}</td>

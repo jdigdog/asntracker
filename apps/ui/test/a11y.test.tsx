@@ -38,6 +38,7 @@ const pages: [string, string, () => Promise<unknown>][] = [
   ['admin list', '#/admin/targets', () => screen.findByRole('table', { name: 'Targets' })],
   ['admin form', `#/admin/targets/${encodeURIComponent(data.targets[0]!.id)}`, () => screen.findByRole('button', { name: 'Run test' })],
   ['admin new resource', '#/admin/maintenance-notes/new', () => screen.findByRole('button', { name: 'Create' })],
+  ['admin new target', '#/admin/targets/new', () => screen.findByRole('button', { name: 'Create' })],
   ['audit log', '#/admin/audit-log', () => screen.findByRole('table', { name: /Audit entries/ })],
 ];
 
@@ -56,6 +57,27 @@ describe('axe-core finds no WCAG 2.1 AA violations', () => {
   it.each(pages)('%s', async (_name, hash, ready) => {
     await renderApp({ hash, extraModules: [extraModule()] });
     await ready();
+    expect(await audit()).toEqual([]);
+  });
+
+  it('admin form: override box after a refusal, and a stored override reason', async () => {
+    const { server } = await renderApp({ hash: '#/admin/targets/new' });
+    await screen.findByRole('heading', { name: 'New target' });
+    fireEvent.input(screen.getByLabelText(/^Hostname or IP/), { target: { value: '198.51.100.20' } });
+    fireEvent.change(screen.getByLabelText(/^Region/), { target: { value: server.data.regions[0]!.id } });
+    fireEvent.click(screen.getByRole('button', { name: 'Create' }));
+    await screen.findByLabelText(/^Override reason/);
+    expect(await audit()).toEqual([]);
+  });
+
+  it('admin form: a target with a stored override reason', async () => {
+    await renderApp({
+      hash: `#/admin/targets/${encodeURIComponent(data.targets[0]!.id)}`,
+      mutate: (d) => {
+        d.targets[0] = { ...d.targets[0]!, overrideReason: 'Lab host' };
+      },
+    });
+    await screen.findByLabelText(/^Override reason/);
     expect(await audit()).toEqual([]);
   });
 });

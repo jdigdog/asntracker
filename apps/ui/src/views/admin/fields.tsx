@@ -14,12 +14,30 @@ export function toFieldValue(f: FieldSchema, v: unknown): FieldValue {
   return String(v);
 }
 
-/** Converts a form value back to JSON for the API. Throws with a readable message. */
-export function fromFieldValue(f: FieldSchema, v: FieldValue): Json {
+/**
+ * Does the server fill this field on create when it is left out? True when the definition
+ * declares a default, or when the field's help says it defaults (e.g. targets' probeType:
+ * "Defaults to the campaign's default probe."). The real create schemas treat such fields as
+ * optional. Field metadata has no flag for this yet; a contract request asks for one.
+ */
+export function serverFills(f: FieldSchema): boolean {
+  return f.default !== undefined || /^\s*defaults?\b/i.test(f.help ?? '');
+}
+
+/** Must the user give a value? On create, not for fields the server fills. */
+export function mustGive(f: FieldSchema, creating: boolean): boolean {
+  return f.required && !(creating && serverFills(f));
+}
+
+/**
+ * Converts a form value back to JSON for the API. Throws with a readable message. An empty
+ * value is null; it is refused only when `required` (see mustGive).
+ */
+export function fromFieldValue(f: FieldSchema, v: FieldValue, required: boolean = f.required): Json {
   if (f.type === 'boolean') return v === true;
   const s = String(v).trim();
   if (s === '') {
-    if (f.required) throw new Error(`${f.label} is required.`);
+    if (required) throw new Error(`${f.label} is required.`);
     return null;
   }
   switch (f.type) {
@@ -100,11 +118,16 @@ interface InputProps {
   options: Map<string, string> | undefined;
   readOnly: boolean;
   id: string;
+  /** Creating a row: fields the server fills may be left empty. */
+  creating?: boolean;
 }
 
 /** One form control, chosen by field type. */
-export function FieldInput({ field: f, value, onChange, options, readOnly, id }: InputProps) {
-  const common = { id, name: f.name, disabled: readOnly, required: f.required && !readOnly, 'aria-describedby': f.help ? `${id}-help` : undefined };
+export function FieldInput({ field: f, value, onChange, options, readOnly, id, creating = false }: InputProps) {
+  const required = mustGive(f, creating) && !readOnly;
+  // Left empty on create, the server fills it: say so in the empty choice.
+  const emptyLabel = required ? 'Choose…' : creating && serverFills(f) ? '(server default)' : '(none)';
+  const common = { id, name: f.name, disabled: readOnly, required, 'aria-describedby': f.help ? `${id}-help` : undefined };
   const text = (e: Event) => onChange((e.target as HTMLInputElement).value);
   let control;
   switch (f.type) {
@@ -122,8 +145,7 @@ export function FieldInput({ field: f, value, onChange, options, readOnly, id }:
     case 'enum':
       control = (
         <select {...common} value={String(value)} onChange={text}>
-          {!f.required && <option value="">(none)</option>}
-          {f.required && value === '' && <option value="">Choose…</option>}
+          {(!required || value === '') && <option value="">{emptyLabel}</option>}
           {(f.options ?? []).map((o) => (
             <option key={o} value={o}>
               {o}
@@ -136,7 +158,7 @@ export function FieldInput({ field: f, value, onChange, options, readOnly, id }:
       control =
         options && options.size > 0 ? (
           <select {...common} value={String(value)} onChange={text}>
-            {(!f.required || value === '') && <option value="">{f.required ? 'Choose…' : '(none)'}</option>}
+            {(!required || value === '') && <option value="">{emptyLabel}</option>}
             {[...options].map(([k, label]) => (
               <option key={k} value={k}>
                 {label}
@@ -157,7 +179,7 @@ export function FieldInput({ field: f, value, onChange, options, readOnly, id }:
     <div class={`form-field${f.type === 'boolean' ? ' form-field-check' : ''}`}>
       <label for={id}>
         {f.label}
-        {f.required && !readOnly && (
+        {required && (
           <span class="required" aria-hidden="true">
             {' '}
             *
