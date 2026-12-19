@@ -44,7 +44,9 @@ describe('charts request the visible range and resolution, never full history', 
     expect(mesh.every((r) => typeof r.query.at === 'string')).toBe(true);
   });
 
-  it('a range over the API cap is refused before any request', async () => {
+  // The cap is api.max_range_hours, a setting viewers cannot read, so the UI does not check it
+  // before sending; the server's range_too_large answer is shown with its fix, and not retried.
+  it('a range over the API cap shows the server refusal and is not retried', async () => {
     const { server } = await renderApp({ hash: hashOf('/timeline', { campaign, region: region.id, from: '2027-01-01T00:00:00Z', to: '2027-01-09T18:00:00Z' }) });
     await screen.findByRole('alert');
     expect(screen.getByRole('alert').textContent).toMatch(/shorter time range/);

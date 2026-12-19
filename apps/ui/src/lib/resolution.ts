@@ -12,6 +12,3 @@ export function chooseResolution(from: string, to: string): Resolution {
   if (span <= 7 * DAY) return '5m';
   return '1h';
 }
-
-/** Default maximum range, matching api.max_range_hours; the API answers range_too_large past its own value. */
-export const MAX_RANGE_HOURS = 168;

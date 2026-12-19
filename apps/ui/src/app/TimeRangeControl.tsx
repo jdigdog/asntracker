@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'preact/hooks';
-import { chooseResolution, MAX_RANGE_HOURS } from '../lib/resolution';
-import { DAY, fmtTime, fromInputValue, HOUR, toInputValue, toIso } from '../lib/time';
+import { chooseResolution } from '../lib/resolution';
+import { DAY, fmtTime, fromInputValue, HOUR, ms, toInputValue, toIso } from '../lib/time';
 import { useApp } from './context';
 
 const PRESETS: { label: string; ms: number }[] = [
@@ -26,8 +26,9 @@ export function TimeRangeControl() {
     const f = fromInputValue(from);
     const t = fromInputValue(to);
     if (!f || !t) return setError('Enter both times as YYYY-MM-DD HH:MM (UTC).');
-    if (f >= t) return setError('The start must be before the end.');
-    if (Date.parse(t) - Date.parse(f) > MAX_RANGE_HOURS * HOUR) return setError(`The range can be at most ${MAX_RANGE_HOURS / 24} days.`);
+    if (ms(f) >= ms(t)) return setError('The start must be before the end.');
+    // The range cap (api.max_range_hours) is a setting viewers cannot read; the API refuses an
+    // over-cap range with range_too_large and each view shows that error with its fix.
     setError(null);
     setRange({ from: f, to: t });
   };
@@ -42,7 +43,7 @@ export function TimeRangeControl() {
             key={p.label}
             type="button"
             class="button button-quiet"
-            aria-pressed={range.to === now && span === p.ms}
+            aria-pressed={ms(range.to) === ms(now) && span === p.ms}
             onClick={() => setRange({ from: toIso(Date.parse(now) - p.ms), to: now })}
           >
             {p.label}
