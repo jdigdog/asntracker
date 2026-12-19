@@ -1,10 +1,27 @@
 {
   "name": "@routemon/ui",
-  "version": "0.0.0",
+  "version": "1.0.0",
   "private": true,
   "type": "module",
-  "description": "Single-page app. Placeholder until the UI agent picks its stack.",
+  "description": "Single-page app: mesh overview, region timeline, hop drill-down, incidents, post-window report and schema-driven admin. Preact + ECharts, built with Vite into dist/.",
   "scripts": {
-    "build": "node scripts/build.mjs"
+    "dev": "vite",
+    "dev:mock": "vite --mode mock",
+    "gen:api": "tsx scripts/gen-api.ts",
+    "typecheck": "tsc -p tsconfig.json",
+    "test": "vitest run",
+    "build": "vitest run && vite build"
+  },
+  "dependencies": {
+    "@routemon/contracts": "*",
+    "echarts": "^6.1.0",
+    "preact": "^10.29.8"
+  },
+  "devDependencies": {
+    "@testing-library/preact": "^3.2.6",
+    "axe-core": "^4.14.1",
+    "happy-dom": "^21.0.4",
+    "vite": "^8.4.4",
+    "zod": "^4.6.7"
   }
 }
