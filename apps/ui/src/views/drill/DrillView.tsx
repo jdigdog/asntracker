@@ -1,0 +1,381 @@
+import type { Event, Path, Sample, api } from '@routemon/contracts';
+import { useMemo, useRef } from 'preact/hooks';
+import { call } from '../../api/client';
+import { useApp } from '../../app/context';
+import { Chart } from '../../components/Chart';
+import { ViewState } from '../../components/ViewState';
+import { asLabel, asPathOf, diffPaths, groupHops, type PathDiff } from '../../lib/paths';
+import { fmtMs, fmtPct, fmtTime, MINUTE, toIso } from '../../lib/time';
+import { useAsync } from '../../lib/useAsync';
+import type { Theme } from '../../theme/tokens';
+import { EVENT_LABEL } from '../timeline/model';
+
+interface PathPair {
+  event: Event | null;
+  before: { path: Path | null; sample: Sample | null } | null;
+  after: { path: Path | null; sample: Sample | null } | null;
+  diff: PathDiff;
+  /** When the comparison happened; the Sankey is drawn around it. */
+  at: string | null;
+  regionId: string | null;
+}
+
+async function loadPair(q: Record<string, string>, signal: AbortSignal): Promise<PathPair | null> {
+  if (q.event) {
+    const r = await call('getEventPaths', { path: { eventId: q.event }, signal });
+    return {
+      event: r.event,
+      before: r.before || r.event.before ? { path: r.before, sample: null } : null,
+      after: { path: r.after, sample: null },
+      diff: diffPaths(r.before, r.after, r.diff),
+      at: r.event.occurredAt,
+      regionId: r.event.regionId,
+    };
+  }
+  if (q.sample) {
+    const [after, before] = await Promise.all([
+      call('getSamplePath', { path: { sampleId: Number(q.sample) }, signal }),
+      q.before ? call('getSamplePath', { path: { sampleId: Number(q.before) }, signal }) : Promise.resolve(null),
+    ]);
+    return {
+      event: null,
+      before: before ? { path: before.path, sample: before.sample } : null,
+      after: { path: after.path, sample: after.sample },
+      diff: diffPaths(before?.path ?? null, after.path),
+      at: after.sample.measuredAt,
+      regionId: after.sample.regionId,
+    };
+  }
+  return null;
+}
+
+const TABS = [
+  { id: 'hops', label: 'Hop paths' },
+  { id: 'sankey', label: 'AS_PATH Sankey' },
+] as const;
+type TabId = (typeof TABS)[number]['id'];
+
+/** Before and after hop paths grouped into AS blocks, and the AS_PATH Sankey for the prefix. */
+export function DrillView() {
+  const { route, go, link } = useApp();
+  const q = route.query;
+  const pair = useAsync((signal) => loadPair(q, signal), [q.event, q.sample, q.before]);
+  const isBgpEvent = pair.data?.event && pair.data.event.sourceId === null;
+  const tab: TabId = q.tab === 'sankey' || q.tab === 'hops' ? q.tab : isBgpEvent ? 'sankey' : 'hops';
+  const tabRefs = useRef<(HTMLButtonElement | null)[]>([]);
+
+  if (!q.event && !q.sample) {
+    return (
+      <div class="view">
+        <h1>Hop drill-down</h1>
+        <ViewState kind="empty" title="Choose a path change to inspect">
+          <p>
+            Open a cell in the <a href={link('/mesh')}>mesh overview</a>, then a path change in the region timeline, or pick an event from an{' '}
+            <a href={link('/incidents')}>incident</a>.
+          </p>
+        </ViewState>
+      </div>
+    );
+  }
+
+  const setTab = (id: TabId) => go('/drill', { ...q, tab: id }, { replace: true });
+  const onTabKey = (e: KeyboardEvent, i: number) => {
+    const next = e.key === 'ArrowRight' ? (i + 1) % TABS.length : e.key === 'ArrowLeft' ? (i - 1 + TABS.length) % TABS.length : e.key === 'Home' ? 0 : e.key === 'End' ? TABS.length - 1 : -1;
+    if (next < 0) return;
+    e.preventDefault();
+    setTab(TABS[next]!.id);
+    tabRefs.current[next]?.focus();
+  };
+
+  return (
+    <div class="view view-drill">
+      <div class="view-head">
+        <h1>Hop drill-down</h1>
+        {pair.data && <DrillHeading pair={pair.data} />}
+      </div>
+      <div role="tablist" aria-label="Drill-down views" class="tabs">
+        {TABS.map((t, i) => (
+          <button
+            key={t.id}
+            ref={(el) => {
+              tabRefs.current[i] = el;
+            }}
+            type="button"
+            role="tab"
+            id={`tab-${t.id}`}
+            aria-selected={tab === t.id}
+            aria-controls={`panel-${t.id}`}
+            tabIndex={tab === t.id ? 0 : -1}
+            onClick={() => setTab(t.id)}
+            onKeyDown={(e) => onTabKey(e, i)}
+          >
+            {t.label}
+          </button>
+        ))}
+      </div>
+      <div role="tabpanel" id={`panel-${tab}`} aria-labelledby={`tab-${tab}`} tabIndex={0} class="tab-panel">
+        {pair.status === 'error' && <ViewState kind="error" error={pair.error} onRetry={pair.reload} />}
+        {pair.status === 'loading' && !pair.data && <ViewState kind="loading" title="Loading paths…" />}
+        {pair.data && tab === 'hops' && <HopsTab pair={pair.data} />}
+        {pair.data && tab === 'sankey' && <SankeyTab pair={pair.data} prefix={q.prefix ?? pair.data.event?.prefix ?? null} />}
+      </div>
+    </div>
+  );
+}
+
+function DrillHeading({ pair }: { pair: PathPair }) {
+  const { link } = useApp();
+  const e = pair.event;
+  return (
+    <p class="muted">
+      {e ? (
+        <>
+          {EVENT_LABEL[e.type]} at {fmtTime(e.occurredAt)}, severity {e.severity}
+          {e.incidentId && (
+            <>
+              {' '}
+              · <a href={link(`/incidents/${encodeURIComponent(e.incidentId)}`)}>incident</a>
+            </>
+          )}
+        </>
+      ) : (
+        <>Sample measured {fmtTime(pair.at)}</>
+      )}
+      {pair.regionId && pair.at && (
+        <>
+          {' '}
+          ·{' '}
+          <a
+            href={link('/timeline', {
+              region: pair.regionId,
+              source: e?.sourceId ?? pair.after?.sample?.sourceId,
+              target: e?.targetId ?? pair.after?.sample?.targetId,
+              from: toIso(Date.parse(pair.at) - 60 * MINUTE),
+              to: toIso(Date.parse(pair.at) + 60 * MINUTE),
+            })}
+          >
+            region timeline
+          </a>
+        </>
+      )}
+    </p>
+  );
+}
+
+function HopsTab({ pair }: { pair: PathPair }) {
+  const before = pair.before?.path ?? null;
+  const after = pair.after?.path ?? null;
+  if (!before && !after) {
+    return (
+      <ViewState kind="empty" title="No hop path for this item">
+        <p>{pair.event && pair.event.sourceId === null ? 'This is a BGP event; see the AS_PATH Sankey tab.' : 'The sample has no usable result, so there is no path to show.'}</p>
+      </ViewState>
+    );
+  }
+  const unenriched = [before, after].some((p) => p && p.enrichedAt === null);
+  const added = [...pair.diff.addedAsns].map(asLabel);
+  const removed = [...pair.diff.removedAsns].map(asLabel);
+  return (
+    <>
+      {unenriched && (
+        <ViewState kind="learning" title="ASN enrichment pending">
+          <p>Some hops have no ASN yet; AS blocks fill in once enrichment runs.</p>
+        </ViewState>
+      )}
+      <dl class="facts">
+        <div>
+          <dt>AS path before</dt>
+          <dd>{before ? asPathOf(before.hops).map(asLabel).join(' \u2192 ') || 'none' : 'not available'}</dd>
+        </div>
+        <div>
+          <dt>AS path after</dt>
+          <dd>{after ? asPathOf(after.hops).map(asLabel).join(' \u2192 ') || 'none' : 'not available'}</dd>
+        </div>
+        <div>
+          <dt>Added</dt>
+          <dd>{added.length ? added.join(', ') : 'none'}</dd>
+        </div>
+        <div>
+          <dt>Removed</dt>
+          <dd>{removed.length ? removed.join(', ') : 'none'}</dd>
+        </div>
+      </dl>
+      <div class="path-compare">
+        <PathColumn title="Before" side="before" path={before} sample={pair.before?.sample ?? null} diff={pair.diff} />
+        <PathColumn title="After" side="after" path={after} sample={pair.after?.sample ?? null} diff={pair.diff} />
+      </div>
+    </>
+  );
+}
+
+function PathColumn({ title, side, path, sample, diff }: { title: string; side: 'before' | 'after'; path: Path | null; sample: Sample | null; diff: PathDiff }) {
+  const heading = `${title}${sample ? ` (${fmtTime(sample.measuredAt)})` : ''}`;
+  if (!path) {
+    return (
+      <section class="path-column" aria-label={heading}>
+        <h2>{heading}</h2>
+        <p class="muted">No earlier path to compare with.</p>
+      </section>
+    );
+  }
+  const blocks = groupHops(path.hops);
+  return (
+    <section class="path-column" aria-label={heading}>
+      <h2>{heading}</h2>
+      {sample && (
+        <p class="muted">
+          {sample.reached ? 'Reached the target' : 'Did not reach the target'} · loss {fmtPct(sample.lossPct)} · RTT {fmtMs(sample.rttAvgMs)}
+        </p>
+      )}
+      <ol class="as-blocks">
+        {blocks.map((b, i) => {
+          if (b.kind === 'unresolved') {
+            const first = b.hops[0]!.ttl;
+            const last = b.hops[b.hops.length - 1]!.ttl;
+            return (
+              <li key={i} class="as-block as-block-unresolved">
+                <h3>
+                  <span aria-hidden="true">{'\u2026'}</span> Unresolved segment
+                </h3>
+                <p>
+                  {b.hops.length} hop{b.hops.length === 1 ? '' : 's'} (TTL {first}
+                  {last !== first ? `\u2013${last}` : ''}) did not answer. Typically the cloud provider's internal network; not counted as loss.
+                </p>
+              </li>
+            );
+          }
+          const mark = b.asn !== null && side === 'after' && diff.addedAsns.has(b.asn) ? 'added' : b.asn !== null && side === 'before' && diff.removedAsns.has(b.asn) ? 'removed' : null;
+          return (
+            <li key={i} class={`as-block${mark ? ` as-block-${mark}` : ''}`}>
+              <h3>
+                {asLabel(b.asn)}
+                {b.asnName ? ` ${b.asnName}` : ''}
+                {mark && <span class={`tag tag-${mark}`}>{mark === 'added' ? '+ Added' : '\u2212 Removed'}</span>}
+              </h3>
+              <table class="data-table hop-table">
+                <thead>
+                  <tr>
+                    <th scope="col">TTL</th>
+                    <th scope="col">Address</th>
+                    <th scope="col">Loss</th>
+                    <th scope="col">Avg RTT</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {b.hops.map((h) => {
+                    const changed = diff.changedTtls.has(h.ttl);
+                    return (
+                      <tr key={h.ttl} class={changed ? 'hop-changed' : undefined}>
+                        <td>{h.ttl}</td>
+                        <td>
+                          {h.address}
+                          {h.hostname && <span class="muted"> {h.hostname}</span>}
+                          {changed && <span class="tag tag-changed">changed</span>}
+                        </td>
+                        <td>{fmtPct(h.lossPct)}</td>
+                        <td>{fmtMs(h.rttAvgMs)}</td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </li>
+          );
+        })}
+      </ol>
+    </section>
+  );
+}
+
+export function sankeyOption(data: api.AsPathsResponse, t: Theme) {
+  return {
+    animation: false,
+    aria: { enabled: true, label: { description: `AS_PATH Sankey for ${data.prefix}: ${data.nodes.length} AS positions, ${data.links.length} links. The table below lists every link.` } },
+    tooltip: { trigger: 'item' },
+    series: [
+      {
+        type: 'sankey',
+        left: 16,
+        right: 96,
+        top: 16,
+        bottom: 16,
+        nodeAlign: 'left',
+        emphasis: { focus: 'adjacency' },
+        label: { color: t.text, formatter: (p: { name: string }) => `AS${p.name.split(':')[1]}` },
+        itemStyle: { borderColor: t.border },
+        lineStyle: { color: 'gradient', opacity: 0.45 },
+        data: data.nodes.map((n, i) => ({ name: n.id, itemStyle: { color: t.paths[i % t.paths.length] } })),
+        links: data.links.map((l) => ({ source: l.source, target: l.target, value: l.value })),
+      },
+    ],
+  };
+}
+
+function SankeyTab({ pair, prefix }: { pair: PathPair; prefix: string | null }) {
+  const { theme, regions } = useApp();
+  const at = pair.at;
+  const incident = useAsync(
+    (signal) => (!prefix && pair.event?.incidentId ? call('getIncident', { path: { incidentId: pair.event.incidentId }, signal }) : Promise.resolve(null)),
+    [prefix, pair.event?.incidentId],
+  );
+  const chosen = prefix ?? incident.data?.incident.summary?.prefixes[0] ?? null;
+  const from = at ? toIso(Date.parse(at) - 15 * MINUTE) : null;
+  const to = at ? toIso(Date.parse(at) + 15 * MINUTE) : null;
+  const sankey = useAsync(
+    (signal) => (chosen && from && to ? call('getAsPaths', { query: { prefix: chosen, from, to }, signal }) : Promise.resolve(null)),
+    [chosen, from, to],
+  );
+  const option = useMemo(() => (sankey.data ? sankeyOption(sankey.data, theme) : null), [sankey.data, theme]);
+  const region = regions.find((r) => r.id === pair.regionId);
+
+  if (!chosen) {
+    if (incident.status === 'loading') return <ViewState kind="loading" />;
+    return (
+      <ViewState kind="empty" title="No prefix for this item">
+        <p>Open the drill-down from the region timeline, which knows the region's prefixes, to see AS paths.</p>
+      </ViewState>
+    );
+  }
+  if (sankey.status === 'error') return <ViewState kind="error" error={sankey.error} onRetry={sankey.reload} />;
+  if (!sankey.data) return <ViewState kind="loading" title="Loading AS paths…" />;
+  if (sankey.data.links.length === 0) {
+    return (
+      <ViewState kind="empty" title={`No streamed AS_PATHs for ${chosen}`}>
+        <p>
+          No BGP updates were observed for this prefix between {fmtTime(from)} and {fmtTime(to)}. Streaming runs around each window only.
+        </p>
+      </ViewState>
+    );
+  }
+  return (
+    <>
+      <p class="muted">
+        AS paths seen for {chosen} from {fmtTime(from)} to {fmtTime(to)}
+        {region ? `; the region ASN is ${asLabel(region.asn)}` : ''}. Left is the collector peer, right is the origin.
+      </p>
+      {option && <Chart option={option} height={Math.max(220, sankey.data.nodes.length * 34)} label={`AS_PATH Sankey for ${chosen}`} />}
+      <table class="data-table">
+        <caption>AS_PATH links</caption>
+        <thead>
+          <tr>
+            <th scope="col">From</th>
+            <th scope="col">To</th>
+            <th scope="col">Paths</th>
+          </tr>
+        </thead>
+        <tbody>
+          {sankey.data.links.map((l) => (
+            <tr key={`${l.source}>${l.target}`}>
+              <td>{`AS${l.source.split(':')[1]}`}</td>
+              <td>
+                {`AS${l.target.split(':')[1]}`}
+                {region && Number(l.target.split(':')[1]) === region.asn && <span class="tag tag-added">region ASN</span>}
+              </td>
+              <td>{l.value}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </>
+  );
+}
