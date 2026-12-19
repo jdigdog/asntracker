@@ -9,7 +9,8 @@ import { buildUrl } from '../src/api/client';
 import { parseHash, href } from '../src/app/router';
 import { chooseResolution } from '../src/lib/resolution';
 import { diffPaths, groupHops, pathLabels } from '../src/lib/paths';
-import { fromInputValue, toInputValue } from '../src/lib/time';
+import { byTime, fromInputValue, ms, toInputValue } from '../src/lib/time';
+import { createMeshCache } from '../src/app/meshCache';
 import { THEMES } from '../src/theme/tokens';
 import { changedKeys } from '../src/views/admin/AuditLog';
 import { fromFieldValue } from '../src/views/admin/fields';
@@ -56,6 +57,38 @@ describe('shell', () => {
     const h = href('/timeline', { region: 'c:r', from: '2027-01-09T16:00:00Z', none: undefined });
     const r = parseHash(h);
     expect(r).toEqual({ path: '/timeline', segments: ['timeline'], query: { region: 'c:r', from: '2027-01-09T16:00:00Z' } });
+  });
+
+  it('compares timestamps as times, not strings', () => {
+    // Same instant, different spellings; and a string order that disagrees with time order.
+    expect(ms('2027-01-09T17:00:00Z')).toBe(ms('2027-01-09T17:00:00.000Z'));
+    expect('2027-01-09T17:00:00.500Z' < '2027-01-09T17:00:00Z').toBe(true);
+    expect(byTime('2027-01-09T17:00:00.500Z', '2027-01-09T17:00:00Z')).toBeGreaterThan(0);
+    expect(['2027-01-09T17:00:01Z', '2027-01-09T17:00:00.500Z'].sort(byTime)).toEqual(['2027-01-09T17:00:00.500Z', '2027-01-09T17:00:01Z']);
+  });
+
+  it('caches mesh reads: one request per campaign and instant, names from any cached mesh, failures dropped', async () => {
+    const calls: string[] = [];
+    let fail = true;
+    const cache = createMeshCache(async (campaignId, at) => {
+      calls.push(`${campaignId}@${at}`);
+      if (campaignId === 'bad' && fail) throw new Error('boom');
+      return { campaignId, at, sources: [], targets: [], regions: [], cells: [] } as api.MeshResponse;
+    });
+    await cache.at('c1', '2027-01-09T17:00:00Z');
+    await cache.at('c1', '2027-01-09T17:00:00.000Z');
+    await cache.names('c1', '2027-01-10T00:00:00Z');
+    expect(calls).toEqual(['c1@2027-01-09T17:00:00Z']);
+    await cache.names('c2', '2027-01-10T00:00:00Z');
+    expect(calls).toHaveLength(2);
+    await expect(cache.at('bad', '2027-01-09T17:00:00Z')).rejects.toThrow('boom');
+    fail = false;
+    await cache.at('bad', '2027-01-09T17:00:00Z');
+    expect(calls.filter((c) => c.startsWith('bad'))).toHaveLength(2);
+    const ctrl = new AbortController();
+    const pending = cache.at('c3', '2027-01-09T17:00:00Z', ctrl.signal);
+    ctrl.abort();
+    await expect(pending).rejects.toMatchObject({ name: 'AbortError' });
   });
 
   it('reads datetime inputs as UTC', () => {

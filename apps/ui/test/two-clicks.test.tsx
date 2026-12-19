@@ -16,7 +16,7 @@ describe('a path change is findable in two clicks from the mesh overview', () =>
     const shift = data.events.find((e) => e.campaignId === campaignId && e.type === 'AS_PATH_SHIFT')!;
     const at = new Date(Date.parse(shift.occurredAt) + 10 * 60_000).toISOString();
     const from = new Date(Date.parse(at) - 6 * 3_600_000).toISOString();
-    await renderApp({ hash: hashOf('/mesh', { campaign: campaignId, at, from, to: at }) });
+    const { server } = await renderApp({ hash: hashOf('/mesh', { campaign: campaignId, at, from, to: at }) });
 
     const table = await screen.findByRole('table', { name: /Mesh at/ });
     const shifted = table.querySelector<HTMLAnchorElement>('a[data-state="path_shifted"]')!;
@@ -26,6 +26,8 @@ describe('a path change is findable in two clicks from the mesh overview', () =>
     click(shifted);
     const callout = await screen.findByRole('region', { name: /Selected pair/ });
     const open = within(callout).getByRole('link', { name: 'Open hop drill-down' });
+    // The timeline takes names from the mesh the shell already read; no second mesh request.
+    expect(server.requests.filter((r) => r.path === '/api/mesh')).toHaveLength(1);
 
     // Click 2: the latest path change of that pair, before and after.
     click(open);

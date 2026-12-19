@@ -2,6 +2,7 @@ import type { Campaign, Region, api } from '@routemon/contracts';
 import { createContext } from 'preact';
 import { useContext } from 'preact/hooks';
 import type { Theme, ThemeName } from '../theme/tokens';
+import type { MeshCache } from './meshCache';
 import type { Query, Route } from './router';
 
 export interface AppState {
@@ -23,6 +24,8 @@ export interface AppState {
   link(path: string, extra?: Query): string;
   go(path: string, extra?: Query, options?: { replace?: boolean }): void;
   setRange(range: { from: string; to: string }): void;
+  /** Mesh at an instant, cached in the shell (see meshCache.ts). */
+  mesh: MeshCache;
 }
 
 export const AppContext = createContext<AppState | null>(null);

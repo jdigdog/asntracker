@@ -6,20 +6,21 @@ import { Chart } from '../../components/Chart';
 import { ViewState } from '../../components/ViewState';
 import { asLabel } from '../../lib/paths';
 import { chooseResolution } from '../../lib/resolution';
-import { fmtClock, fmtPct, fmtTime, toIso } from '../../lib/time';
+import { byTime, fmtClock, fmtPct, fmtTime, toIso } from '../../lib/time';
 import { useAsync } from '../../lib/useAsync';
 import { buildModel, EVENT_LABEL, EVENT_MARK, previousDifferentPath, type Lane, type TimelineModel } from './model';
 import { timelineHeight, timelineOption } from './options';
 
 /** BGP lane on top, one lane per source below, for one region over the selected range. */
 export function TimelineView() {
-  const { campaign, regions, regionsLoaded, range, route, go, now, setRange } = useApp();
+  const { campaign, regions, regionsLoaded, range, route, go, now, setRange, mesh } = useApp();
   const q = route.query;
   const region = regions.find((r) => r.id === q.region) ?? regions[0];
   const resolution = chooseResolution(range.from, range.to);
 
-  // Names and states of sources and targets (one mesh read per campaign).
-  const names = useAsync((signal) => call('getMesh', { query: { campaignId: campaign.id, at: now }, signal }), [campaign.id, now]);
+  // Names and states of sources and targets, from the shell's mesh cache: any mesh of the
+  // campaign already read serves, so opening a cell from the mesh does not fetch it again.
+  const names = useAsync((signal) => mesh.names(campaign.id, now, signal), [campaign.id, now]);
   const timeline = useAsync(
     (signal) =>
       region
@@ -264,7 +265,7 @@ function BgpSummary({ model, data }: { model: TimelineModel; data: api.TimelineR
 function EventsTable({ events, model }: { events: Event[]; model: TimelineModel }) {
   const { link } = useApp();
   const laneTitle = new Map(model.lanes.map((l) => [`${l.sourceId}|${l.targetId}`, l.title]));
-  const sorted = [...events].sort((a, b) => a.occurredAt.localeCompare(b.occurredAt));
+  const sorted = [...events].sort((a, b) => byTime(a.occurredAt, b.occurredAt));
   return (
     <section aria-labelledby="events-heading">
       <h2 id="events-heading">Events ({sorted.length})</h2>

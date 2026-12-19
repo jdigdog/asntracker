@@ -1,11 +1,10 @@
 import type { Region, Source, Target, api } from '@routemon/contracts';
 import { useMemo, useRef } from 'preact/hooks';
-import { call } from '../../api/client';
 import { useApp } from '../../app/context';
 import { StateBadge } from '../../components/StateBadge';
 import { ViewState } from '../../components/ViewState';
 import { useAsync } from '../../lib/useAsync';
-import { fmtMs, fmtPct, fmtTime } from '../../lib/time';
+import { fmtMs, fmtPct, fmtTime, ms } from '../../lib/time';
 import { CELL_STATES, STATE_META, type CellState } from '../../theme/tokens';
 import { Scrubber } from './Scrubber';
 
@@ -19,9 +18,9 @@ export function targetName(t: Target): string {
 
 /** Sources by targets heatmap at one instant, with a scrubber over the selected range. */
 export function MeshView() {
-  const { campaign, range, route, now, go } = useApp();
-  const at = route.query.at ?? (range.to < now ? range.to : now);
-  const mesh = useAsync((signal) => call('getMesh', { query: { campaignId: campaign.id, at }, signal }), [campaign.id, at]);
+  const { campaign, range, route, now, go, mesh: meshAt } = useApp();
+  const at = route.query.at ?? (ms(range.to) < ms(now) ? range.to : now);
+  const mesh = useAsync((signal) => meshAt.at(campaign.id, at, signal), [campaign.id, at]);
 
   const setAt = (iso: string) => go('/mesh', { at: iso }, { replace: true });
 
@@ -101,15 +100,18 @@ export function MeshLegend() {
   );
 }
 
+/** Window start in ms; targets of regions without one sort first. */
+const windowOrder = (r: Region | undefined) => (r ? ms(r.windowStart) : -Infinity);
+
 function regionInWindow(r: Region | undefined, at: string) {
-  return !!r && at >= r.windowStart && at <= r.windowEnd;
+  return !!r && ms(at) >= ms(r.windowStart) && ms(at) <= ms(r.windowEnd);
 }
 
 function MeshGrid({ data }: { data: api.MeshResponse }) {
   const { link } = useApp();
   const regions = useMemo(() => new Map(data.regions.map((r) => [r.id, r])), [data.regions]);
   const targets = useMemo(
-    () => [...data.targets].sort((a, b) => (regions.get(a.regionId)?.windowStart ?? '').localeCompare(regions.get(b.regionId)?.windowStart ?? '') || a.host.localeCompare(b.host)),
+    () => [...data.targets].sort((a, b) => windowOrder(regions.get(a.regionId)) - windowOrder(regions.get(b.regionId)) || a.host.localeCompare(b.host)),
     [data.targets, regions],
   );
   const cells = useMemo(() => new Map(data.cells.map((c) => [`${c.sourceId}|${c.targetId}`, c])), [data.cells]);

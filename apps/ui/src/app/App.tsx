@@ -7,6 +7,7 @@ import { HOUR, toIso } from '../lib/time';
 import { applyTheme, preferredTheme, storeTheme } from '../theme/apply';
 import { THEMES, type ThemeName } from '../theme/tokens';
 import { AppContext, useApp, type AppState } from './context';
+import { createMeshCache } from './meshCache';
 import { href, navigate, useRoute, type Query } from './router';
 import { slots } from './slots';
 import { TimeRangeControl } from './TimeRangeControl';
@@ -26,6 +27,7 @@ export function App() {
   const [boot, setBoot] = useState<{ status: 'loading' | 'ok' | 'error'; data?: Boot; error?: Error }>({ status: 'loading' });
   const [regions, setRegions] = useState<{ campaignId: string; regions: Region[] } | null>(null);
   const [bootTick, setBootTick] = useState(0);
+  const mesh = useMemo(() => createMeshCache(), []);
 
   useEffect(() => applyTheme(themeName), [themeName]);
 
@@ -114,6 +116,7 @@ export function App() {
     link: (path, extra) => href(path, globalQuery(extra)),
     go: (path, extra, options) => navigate(path, globalQuery(extra), options),
     setRange: (r) => navigate(route.path, { ...route.query, from: r.from, to: r.to }),
+    mesh,
   };
 
   const section = route.segments[0] ?? 'mesh';
