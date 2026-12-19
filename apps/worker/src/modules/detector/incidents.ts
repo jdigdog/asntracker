@@ -1,5 +1,6 @@
 import {
   BGP_EVENT_TYPES,
+  IMPACT_EVENT_TYPES,
   MAX_PAGE_SIZE,
   makeMessage,
   type BgpState,
@@ -107,8 +108,8 @@ async function groupIntoIncident(ctx: ModuleContext, regionId: string, events: E
   const anchor = chooseAnchor(sorted)!;
   const incidentId = incidentIdFor(founding.id);
   await ctx.repos.incidents.open({ id: incidentId, campaignId: founding.campaignId, regionId, openedAt: founding.occurredAt, anchorEventId: anchor.id });
-  await ctx.repos.events.assignIncident([...ours], incidentId);
-  // Sent on first open and again on a repair pass; consumers de-duplicate on the message id.
+  // Sent before the events are assigned: if the send fails, the events stay unassigned and the
+  // redelivery regroups them and sends again. Consumers de-duplicate on the message id.
   await ctx.bus.send(
     makeMessage('incident.opened', {
       id: openedMessageId(incidentId),
@@ -119,6 +120,7 @@ async function groupIntoIncident(ctx: ModuleContext, regionId: string, events: E
       anchorEventId: anchor.id,
     }),
   );
+  await ctx.repos.events.assignIncident([...ours], incidentId);
 }
 
 /* ---------- closing ---------- */
@@ -129,31 +131,41 @@ export async function closeQuietIncidents(ctx: ModuleContext, at: Date, settings
   const closed: string[] = [];
   for (const campaign of await ctx.repos.campaigns.list()) {
     for (const incident of await ctx.repos.incidents.listOpen(campaign.id)) {
-      // Any event later than (now - quiet) keeps the incident open.
-      const recent = await ctx.repos.events.list(
-        { incidentId: incident.id, range: { from: strictlyAfterSecond(at.getTime() - quiet), to: DISTANT_FUTURE } },
-        { limit: 1 },
-      );
-      if (recent.items.length > 0) continue;
-      const summary = await summarize(ctx, incident, settings);
-      if (!summary) continue;
-      // Message first: if the close write fails, the next tick sends the same message id again.
-      await ctx.bus.send(
-        makeMessage('incident.closed', {
-          id: closedMessageId(incident.id),
-          emittedAt: ctx.clock.now().toISOString(),
-          campaignId: incident.campaignId,
-          incidentId: incident.id,
-          regionId: incident.regionId,
-          summary,
-        }),
-      );
-      if (summary.anchorEventId && summary.anchorEventId !== incident.anchorEventId) await ctx.repos.incidents.setAnchor(incident.id, summary.anchorEventId);
-      await ctx.repos.incidents.close(incident.id, summary.closedAt, summary);
-      closed.push(incident.id);
+      // One incident that fails to close must not hold back the others.
+      try {
+        if (await closeIfQuiet(ctx, incident, at, quiet, settings)) closed.push(incident.id);
+      } catch (e) {
+        ctx.log.error('detector: closing incident failed', { incidentId: incident.id, error: String(e) });
+      }
     }
   }
   return closed;
+}
+
+/** Closes one incident when it has been quiet long enough. True when it was closed. */
+async function closeIfQuiet(ctx: ModuleContext, incident: Incident, at: Date, quiet: number, settings: IncidentSettings): Promise<boolean> {
+  // Any event later than (now - quiet) keeps the incident open.
+  const recent = await ctx.repos.events.list(
+    { incidentId: incident.id, range: { from: strictlyAfterSecond(at.getTime() - quiet), to: DISTANT_FUTURE } },
+    { limit: 1 },
+  );
+  if (recent.items.length > 0) return false;
+  const summary = await summarize(ctx, incident, settings);
+  if (!summary) return false;
+  // Message first: if the close write fails, the next tick sends the same message id again.
+  await ctx.bus.send(
+    makeMessage('incident.closed', {
+      id: closedMessageId(incident.id),
+      emittedAt: ctx.clock.now().toISOString(),
+      campaignId: incident.campaignId,
+      incidentId: incident.id,
+      regionId: incident.regionId,
+      summary,
+    }),
+  );
+  if (summary.anchorEventId && summary.anchorEventId !== incident.anchorEventId) await ctx.repos.incidents.setAnchor(incident.id, summary.anchorEventId);
+  await ctx.repos.incidents.close(incident.id, summary.closedAt, summary);
+  return true;
 }
 
 /** Loads every fact the summary needs. Null when the incident has no events or no region. */
@@ -184,7 +196,7 @@ export async function summarize(ctx: ModuleContext, incident: Incident, settings
 
   const campaignAsnFirstSeenAt = await firstSeen(ctx, region, span.openedMs, span.closedMs, settings);
 
-  const impact = events.filter((e) => e.sourceId !== null && ['LOSS', 'LATENCY', 'UNREACHABLE'].includes(e.type));
+  const impact = events.filter((e) => e.sourceId !== null && (IMPACT_EVENT_TYPES as readonly string[]).includes(e.type));
   let samples: Sample[] = [];
   if (impact.length > 0) {
     const pairs = new Set(impact.map((e) => `${e.sourceId}|${e.targetId}`));

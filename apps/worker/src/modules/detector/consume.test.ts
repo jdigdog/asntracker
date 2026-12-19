@@ -210,6 +210,40 @@ describe('sample.ingested', () => {
     expect(w.bus.ofType('incident.opened')).toHaveLength(1);
   });
 
+  it('sends incident.opened on redelivery when the first send failed', async () => {
+    const m = await w.add(w.sources[0]!, hour(25), DEAD_END);
+    const failing = w.ctx();
+    const bus = { ...failing.bus, send: async () => Promise.reject(new Error('queue unavailable')), sendBatch: failing.bus.sendBatch.bind(failing.bus) };
+    await expect(w.deliver(m, { ...failing, bus })).rejects.toThrow('queue unavailable');
+    expect(w.events()[0]!.incident_id).toBeNull();
+    await w.deliver(m);
+    expect(w.events()[0]!.incident_id).not.toBeNull();
+    expect(w.bus.ofType('incident.opened')).toHaveLength(1);
+  });
+
+  it('closes the other incidents when one of them fails to close', async () => {
+    const [a, b] = w.sources;
+    await w.deliver(await w.add(a!, hour(25), DEAD_END));
+    await w.deliver(await w.add(b!, hour(26), DEAD_END));
+    const ids = (w.db.sqlite.prepare('SELECT id FROM incidents ORDER BY opened_at').all() as { id: string }[]).map((r) => r.id);
+    expect(ids).toHaveLength(2);
+    const at = hour(27);
+    w.clock.set(at);
+    const c = w.ctx();
+    const incidents = new Proxy(c.repos.incidents, {
+      get: (target, key) =>
+        key === 'close'
+          ? async (id: string, ...rest: unknown[]) => (id === ids[0] ? Promise.reject(new Error('close failed')) : (target.close as (...x: unknown[]) => Promise<void>).call(target, id, ...rest))
+          : Reflect.get(target, key).bind(target),
+    });
+    await w.module.onCron!({ ...c, repos: { ...c.repos, incidents } }, new Date(at));
+    const status = Object.fromEntries((w.db.sqlite.prepare('SELECT id, status FROM incidents').all() as { id: string; status: string }[]).map((r) => [r.id, r.status]));
+    expect(status[ids[0]!]).toBe('open');
+    expect(status[ids[1]!]).toBe('closed');
+    await w.tick(hour(27.1));
+    expect((w.db.sqlite.prepare("SELECT COUNT(*) AS n FROM incidents WHERE status = 'closed'").get() as { n: number }).n).toBe(2);
+  });
+
   it('groups events of the region within group_minutes into one incident, and splits after a gap', async () => {
     const [a, b] = w.sources;
     await w.deliver(await w.add(a!, hour(25), DEAD_END));

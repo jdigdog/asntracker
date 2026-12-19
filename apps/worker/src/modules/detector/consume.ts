@@ -10,8 +10,8 @@ import { ms } from './time';
 
 /**
  * Queue consumers. Per message the work is a fixed number of indexed reads, the rules (pure),
- * and at most one write per event plus the incident writes; see the query budget in
- * index.test.ts.
+ * and at most one write per event plus the incident writes; see the query budgets in
+ * consume.test.ts and scenario.test.ts.
  */
 
 const has = (rules: readonly Detector[], type: Detector['type']) => rules.some((r) => r.type === type);
