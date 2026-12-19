@@ -26,7 +26,8 @@ export default defineConfig(({ mode }) => ({
   build: {
     outDir: 'dist',
     emptyOutDir: true,
-    sourcemap: true,
-    chunkSizeWarningLimit: 900,
+    // No source maps: dist/ is served as-is by the Worker's assets binding, so any .map written
+    // here would be public. The ECharts chunk budget is in the README.
+    sourcemap: false,
   },
 }));
