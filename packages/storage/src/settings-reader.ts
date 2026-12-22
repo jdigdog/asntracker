@@ -25,13 +25,17 @@ const issues = (e: { issues: { path: PropertyKey[]; message: string }[] }) => e.
  */
 export function createSettingsReader(repo: SettingsRepository, onInvalid: InvalidSettingHandler = defaultOnInvalid): SettingsReader {
   let cached: Promise<Settings> | null = null;
+  const warned = new Set<SettingKey>();
 
   const tolerant = (key: SettingKey, value: unknown): { ok: true; value: unknown } | { ok: false; error: string } => {
     const r = SettingsSchema.shape[key].safeParse(value);
     if (r.success) return { ok: true, value: r.data };
     const d = defaultFor(key);
     if (d) {
-      onInvalid(key, value, issues(r.error));
+      if (!warned.has(key)) {
+        warned.add(key);
+        onInvalid(key, value, issues(r.error));
+      }
       return { ok: true, value: d.value };
     }
     return { ok: false, error: `${key}: ${issues(r.error)}` };

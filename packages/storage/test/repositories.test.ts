@@ -262,7 +262,11 @@ describe('detection repositories', () => {
     expect(all['admin.resolver.doh_url']).toBeNull();
     expect(all['detect.incident.group_minutes']).toBe(5);
     expect(warned.sort()).toEqual(['access.admin_emails', 'admin.resolver.doh_url', 'detect.loss.baseline_since']);
-    expect(await createSettingsReader(repos.settings, () => {}).get('detect.loss.baseline_since')).toBeNull();
+    const once: string[] = [];
+    const fresh = createSettingsReader(repos.settings, (key) => once.push(key));
+    expect(await fresh.get('detect.loss.baseline_since')).toBeNull();
+    expect(await fresh.get('detect.loss.baseline_since')).toBeNull();
+    expect(once).toEqual(['detect.loss.baseline_since']);
   });
 });
 
