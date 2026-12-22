@@ -23,6 +23,7 @@ function requestFor(route: RouteSpec, data: ReturnType<typeof buildMockData>): {
     requestId: 'req-0001',
     key: 'detect.loss.p95_plus_points',
     resource: 'targets',
+    asns: [...new Set([region.asn, ...data.paths.flatMap((p) => p.hops.flatMap((h) => (h.asn === null ? [] : [h.asn])))])].slice(0, 100).join(','),
     prefix: data.watchedPrefixes[0]!.prefix,
     from: new Date(Date.parse(region.windowStart) - 3_600_000).toISOString(),
     to: new Date(Date.parse(region.windowEnd) + 3_600_000).toISOString(),

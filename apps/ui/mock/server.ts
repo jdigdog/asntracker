@@ -5,6 +5,7 @@ import {
   isSettingKey,
   parseSetting,
   type AffectedSource,
+  type AsnRole,
   type AuditAction,
   type BgpState,
   type CoverageGap,
@@ -186,6 +187,7 @@ export function createMockServer(data: MockData, opts: MockServerOptions = {}): 
     const lookback = 2 * setting('cadence.baseline.mtr_minutes') * MINUTE;
     const shiftLookback = setting('api.max_range_hours') * HOUR;
     const regions = data.regions.filter((r) => r.campaignId === campaign.id);
+    const regionAsnOf = new Map(regions.map((r) => [r.id, r.asn]));
     const targets = data.targets.filter((t) => t.campaignId === campaign.id && t.state !== 'retired');
     const allSources = data.sources.filter((s) => s.campaignId === campaign.id);
     const sources = allSources.filter((s) => s.fallbackFor === null);
@@ -229,10 +231,43 @@ export function createMockServer(data: MockData, opts: MockServerOptions = {}): 
           const shifted = asHashOf(Number(shift.after.id));
           if (s.pathId === Number(shift.after.id) || (shifted !== null && asHashOf(s.pathId) === shifted)) state = 'path_shifted';
         }
-        cells.push({ sourceId: source.id, targetId: target.id, state, sampleId: s?.id ?? null, measuredAt: s?.measuredAt ?? null, lossPct: s?.lossPct ?? null, rttAvgMs: s?.rttAvgMs ?? null });
+        const onRegionAsn = regionAsnOnPath(s, regionAsnOf.get(target.regionId));
+        cells.push({ sourceId: source.id, targetId: target.id, state, sampleId: s?.id ?? null, measuredAt: s?.measuredAt ?? null, lossPct: s?.lossPct ?? null, rttAvgMs: s?.rttAvgMs ?? null, onRegionAsn });
       }
     }
     return { campaignId: campaign.id, at, sources, targets, regions, cells };
+  }
+
+  /**
+   * As the real API: whether the sample's AS path (ASNs of its answered hops) contains the
+   * region ASN; null when the sample did not reach the target or no hop has a known ASN.
+   */
+  function regionAsnOnPath(s: Sample | null, regionAsn: number | undefined): boolean | null {
+    if (!s || s.status !== 'ok' || s.reached !== true || s.pathId === null || regionAsn === undefined) return null;
+    const path = pathById(s.pathId);
+    const asns = (path?.hops ?? []).flatMap((h) => (h.answered && h.asn !== null ? [h.asn] : []));
+    if (asns.length === 0) return null;
+    return asns.includes(regionAsn);
+  }
+
+  /**
+   * ASN directory, like the real listAsns: distinct ASNs in request order, a role from the
+   * campaign's own data (first match wins), and a name from the enriched hops of any stored
+   * path (the mock's stand-in for the name lookup), null when no hop names it.
+   */
+  function asnDirectory(campaignId: string, list: string): api.AsnListResponse {
+    const campaign = data.campaigns.find((c) => c.id === campaignId);
+    if (!campaign) throw fail(400, 'bad_request', 'no such campaign');
+    const asns = [...new Set(list.split(',').map(Number))];
+    const roleSets: [AsnRole, Set<number>][] = [
+      ['region', new Set(data.regions.filter((r) => r.campaignId === campaign.id).map((r) => r.asn))],
+      ['excluded_source', new Set(campaign.excludedSourceAsns)],
+      ['probe_network', new Set(data.sources.filter((s) => s.campaignId === campaign.id).flatMap((s) => (s.asn === null ? [] : [s.asn])))],
+    ];
+    const names = new Map<number, string>();
+    for (const p of data.paths) for (const h of p.hops) if (h.asn !== null && h.asnName && !names.has(h.asn)) names.set(h.asn, h.asnName);
+    for (const s of data.sources) if (s.campaignId === campaign.id && s.asn !== null && s.networkName && !names.has(s.asn)) names.set(s.asn, s.networkName);
+    return { items: asns.map((asn) => ({ asn, name: names.get(asn) ?? null, role: roleSets.find(([, set]) => set.has(asn))?.[0] ?? 'other' })) };
   }
 
   function cadenceMinutes(mode: Sample['mode']) {
@@ -585,6 +620,7 @@ export function createMockServer(data: MockData, opts: MockServerOptions = {}): 
       const campaign = campaignOr404(String(p.campaignId));
       return { campaign, regions: data.regions.filter((r) => r.campaignId === campaign.id) };
     },
+    listAsns: (p) => asnDirectory(String(p.campaignId), String(p.asns)),
     getMesh: (p) => mesh(String(p.campaignId), p.at as string | undefined),
     getRegionTimeline: (p) => timeline(String(p.regionId), String(p.from), String(p.to), p.resolution as api.Resolution | undefined),
     getSamplePath: (p) => {
