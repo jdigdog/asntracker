@@ -17,6 +17,8 @@ import * as reads from './reads';
  *              (at most 10,000 samples, so at most 112) = 38 typical, 150 absolute ceiling
  *   mesh       1 settings + 1 campaign + 1 regions + 1 sources + 4 target pages + 1 latest
  *              per pair + 8 event pages per region with targets + ceil(paths / 90)
+ *   asns       1 settings + 1 campaign + 1 regions + 1 sources (names come from the lookup,
+ *              at most 25 network lookups and 8 in flight)
  *   report     1 settings + 1 region + 1 watched prefixes + 10 bgp_state pages + 2 incident pages
  *   others     at most 5
  */
@@ -32,6 +34,7 @@ const HANDLERS: Record<string, { handler: Handler; status: number }> = {
   getMe: { handler: reads.me, status: 200 },
   listCampaigns: { handler: reads.listCampaigns, status: 200 },
   getCampaign: { handler: reads.getCampaign, status: 200 },
+  listAsns: { handler: reads.listAsns, status: 200 },
   getMesh: { handler: reads.mesh, status: 200 },
   getRegionTimeline: { handler: reads.timeline, status: 200 },
   getSamplePath: { handler: reads.samplePath, status: 200 },

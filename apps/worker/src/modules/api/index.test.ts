@@ -1,11 +1,11 @@
-import { MODULE_NAMES, type IncidentSummary, type ModuleContext, type RouteSpec } from '@routemon/contracts';
+import { LookupFailedError, MODULE_NAMES, type AsnNameLookup, type IncidentSummary, type ModuleContext, type RouteSpec } from '@routemon/contracts';
 import { WINDOW_SCENARIO, loadJson } from '@routemon/contracts/fixtures';
 import { createTestContext, createTestDb, fixedClock } from '@routemon/contracts/testing';
 import { createRepositories, createSettingsReader, loadSeed } from '@routemon/storage';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { ADMIN_EMAILS_KEY, PUBLIC_READ_KEY } from './access';
 import { READ_ROUTES, createApiModule, module } from './index';
-import { CAPS } from './reads';
+import { ASN_NAMES, CAPS } from './reads';
 import {
   ADMIN,
   AUD,
@@ -100,6 +100,7 @@ describe('api module', () => {
         'getRegionReport',
         'getRegionTimeline',
         'getSamplePath',
+        'listAsns',
         'listCampaigns',
         'listIncidents',
       ].sort(),
@@ -158,6 +159,15 @@ describe('contract tests: every read route against a fixture-seeded D1', () => {
     expect(after['metro-a']).toBe('path_shifted');
     expect(after['metro-c']).toBe('path_shifted');
     expect((await state('2027-01-09T17:41:00Z'))['metro-c']).toBe('unreachable');
+
+    // onRegionAsn: the region ASN is absent before the flip, present after, unknown when unreached.
+    const onRegion = async (t: string) =>
+      Object.fromEntries(((await h.get(at(t))).body.cells as { sourceId: string; onRegionAsn: boolean | null }[]).map((c) => [c.sourceId.split(':').pop(), c.onRegionAsn]));
+    expect(Object.values(await onRegion('2027-01-09T16:30:00Z'))).toEqual([false, false, false]);
+    expect(await onRegion('2027-01-09T17:30:00Z')).toMatchObject({ 'metro-a': true, 'metro-c': true });
+    expect((await onRegion('2027-01-09T17:41:00Z'))['metro-c']).toBeNull();
+    // No sample in the lookback: null.
+    expect(Object.values(await onRegion('2027-01-01T00:00:00Z'))).toEqual([null, null, null]);
 
     // A learning target shows learning; a bad campaign answers 404; a bad instant 400.
     await h.ctx.repos.targets.setState(h.ids.targetId, 'learning', NOW);
@@ -294,6 +304,19 @@ describe('contract tests: every read route against a fixture-seeded D1', () => {
     expect((await h.get('/api/regions/nope/report')).status).toBe(404);
   });
 
+  it('ASN directory', async () => {
+    const h = await harness();
+    const body = await check(h, 'listAsns', `/api/asns${q({ campaignId: h.ids.campaignId, asns: '64500,64511,64496' })}`);
+    expect(body.items).toEqual([
+      { asn: 64500, name: null, role: 'region' },
+      { asn: 64511, name: null, role: 'excluded_source' },
+      { asn: 64496, name: null, role: 'other' },
+    ]);
+    const bad = await h.get(`/api/asns${q({ campaignId: h.ids.campaignId, asns: 'x' })}`);
+    expect(bad.status).toBe(400);
+    conforms(spec('listAsns'), 400, bad.body);
+  });
+
   it('covered every read route', () => {
     expect([...covered].sort()).toEqual(READ_ROUTES.map((r) => r.operationId).sort());
   });
@@ -410,5 +433,146 @@ describe('D1 query budget', () => {
     const res = await h.get(`/api/regions/${encodeURIComponent(h.ids.regionId)}/timeline${q({ from: '2027-01-08T00:00:00Z', to: '2027-01-10T00:00:00Z' })}`);
     expect(calls).toBe(CAPS.timelineSamplePages);
     expect(res.body.truncated).toBe(true);
+  });
+});
+
+describe('ASN directory', () => {
+  const path = (h: Harness, asns: string) => `/api/asns${q({ campaignId: h.ids.campaignId, asns })}`;
+
+  /** A name lookup that answers from a cache map, spends the budget on misses, and records calls. */
+  function fakeNames(o: { cached?: Record<number, string>; network?: (asn: number) => string | null; fail?: Set<number> } = {}) {
+    const calls: { asn: number; budget: unknown }[] = [];
+    let inFlight = 0;
+    let maxInFlight = 0;
+    let networkLookups = 0;
+    const lookup: AsnNameLookup = {
+      async name(asn, options) {
+        calls.push({ asn, budget: options?.budget });
+        inFlight += 1;
+        maxInFlight = Math.max(maxInFlight, inFlight);
+        try {
+          await new Promise((r) => setTimeout(r, 1));
+          if (o.fail?.has(asn)) throw new LookupFailedError('upstream 503');
+          if (o.cached?.[asn] !== undefined) return o.cached[asn]!;
+          const budget = options?.budget;
+          if (budget) {
+            if (budget.remaining <= 0) throw new LookupFailedError('budget spent');
+            budget.remaining -= 1;
+          }
+          networkLookups += 1;
+          return o.network ? o.network(asn) : `AS${asn}-NAME`;
+        } finally {
+          inFlight -= 1;
+        }
+      },
+    };
+    return { lookup, calls, stats: () => ({ maxInFlight, networkLookups }) };
+  }
+
+  const withNames = (h: Harness, lookup: AsnNameLookup | null) => {
+    h.ctx.providers = { ...h.ctx.providers, asnNames: lookup };
+  };
+
+  it('assigns roles from seed and D1 data, first match wins', async () => {
+    const h = await harness();
+    const campaign = (await h.ctx.repos.campaigns.get(h.ids.campaignId))!;
+    // 64505 is a region ASN and also excluded; 64511 is excluded and also a probe network.
+    await h.ctx.repos.campaigns.upsert({ ...campaign, excludedSourceAsns: [64511, 64505] });
+    const sources = await h.ctx.repos.sources.list(h.ids.campaignId);
+    expect(sources.length).toBeGreaterThanOrEqual(3);
+    await h.ctx.repos.sources.upsert({ ...sources[0]!, asn: 64501 });
+    await h.ctx.repos.sources.upsert({ ...sources[1]!, asn: 64511 });
+    await h.ctx.repos.sources.upsert({ ...sources[2]!, asn: 64509 });
+    const res = await h.get(path(h, '64505,64509,64511,64501,64496,64500'));
+    expect(res.status).toBe(200);
+    expect(res.body.items.map((i: { asn: number; role: string }) => [i.asn, i.role])).toEqual([
+      [64505, 'region'],
+      [64509, 'region'],
+      [64511, 'excluded_source'],
+      [64501, 'probe_network'],
+      [64496, 'other'],
+      [64500, 'region'],
+    ]);
+  });
+
+  it('answers in request order, one item per distinct ASN', async () => {
+    const h = await harness();
+    const res = await h.get(path(h, '64496,64500,64496,0,64500,4294967295'));
+    expect(res.body.items.map((i: { asn: number }) => i.asn)).toEqual([64496, 64500, 0, 4294967295]);
+  });
+
+  it('accepts 100 ASNs and refuses more, and refuses malformed input', async () => {
+    const h = await harness();
+    const hundred = Array.from({ length: 100 }, (_, i) => String(64000 + i)).join(',');
+    const ok = await h.get(path(h, hundred));
+    expect(ok.status).toBe(200);
+    expect(ok.body.items).toHaveLength(100);
+    const tooMany = Array.from({ length: 101 }, (_, i) => String(64000 + i)).join(',');
+    for (const asns of [tooMany, '', 'abc', '64500,', ',64500', '64500,,64501', '-1', '1.5', '64500;64501', '4294967296', '9999999999']) {
+      const res = await h.get(path(h, asns));
+      expect(res.status, asns).toBe(400);
+      expect(res.body.error.code).toBe('bad_request');
+    }
+    expect((await h.get(`/api/asns${q({ asns: '64500' })}`)).status).toBe(400);
+    expect((await h.get(`/api/asns${q({ campaignId: 'nope', asns: '64500' })}`)).status).toBe(400);
+  });
+
+  it('answers null names when no name lookup is configured', async () => {
+    const h = await harness();
+    withNames(h, null);
+    const res = await h.get(path(h, '64500,64496'));
+    expect(res.body.items.map((i: { name: unknown }) => i.name)).toEqual([null, null]);
+  });
+
+  it('answers null for names the lookup fails on, and keeps the others', async () => {
+    const h = await harness();
+    const f = fakeNames({ fail: new Set([64496]), network: (asn) => (asn === 64502 ? null : `AS${asn}-NAME`) });
+    withNames(h, f.lookup);
+    const res = await h.get(path(h, '64500,64496,64502'));
+    expect(res.status).toBe(200);
+    expect(res.body.items.map((i: { name: unknown }) => i.name)).toEqual(['AS64500-NAME', null, null]);
+
+    // An unexpected error is logged, not a 500.
+    withNames(h, { name: async () => Promise.reject(new Error('boom')) });
+    const broken = await h.get(path(h, '64500'));
+    expect(broken.status).toBe(200);
+    expect(broken.body.items[0].name).toBeNull();
+  });
+
+  it('shares one small budget per request, bounds concurrency, and lets cached names through', async () => {
+    const h = await harness();
+    const cached = Object.fromEntries(Array.from({ length: 10 }, (_, i) => [65000 + i, `CACHED-${i}`]));
+    const f = fakeNames({ cached });
+    withNames(h, f.lookup);
+    // 10 cached first, then 90 that need the network.
+    const asns = [...Array.from({ length: 10 }, (_, i) => 65000 + i), ...Array.from({ length: 90 }, (_, i) => 64000 + i)];
+    const res = await h.get(path(h, asns.join(',')));
+    expect(res.status).toBe(200);
+    const names = res.body.items.map((i: { name: string | null }) => i.name);
+    expect(names.slice(0, 10)).toEqual(Array.from({ length: 10 }, (_, i) => `CACHED-${i}`));
+    expect(names.filter((n: string | null) => n !== null && n.endsWith('-NAME'))).toHaveLength(ASN_NAMES.networkLookups);
+    expect(f.stats().networkLookups).toBe(ASN_NAMES.networkLookups);
+    expect(f.stats().maxInFlight).toBeLessThanOrEqual(ASN_NAMES.concurrency);
+    expect(f.stats().maxInFlight).toBeGreaterThan(1);
+    expect(new Set(f.calls.map((c) => c.budget)).size).toBe(1);
+
+    // A new request gets a fresh budget.
+    const again = await h.get(path(h, '63000'));
+    expect(again.body.items[0].name).toBe('AS63000-NAME');
+  });
+
+  it('uses a bounded number of queries', async () => {
+    const h = await harness();
+    await h.get(path(h, '64500,64496'));
+    expect(h.db.count).toBeLessThanOrEqual(4);
+  });
+
+  it('is behind the same Access check as the other read routes', async () => {
+    const h = await harness();
+    expect((await h.get(path(h, '64500'), null)).status).toBe(401);
+    expect((await h.get(path(h, '64500'), 'garbage')).status).toBe(401);
+    expect((await h.get(path(h, '64500'), h.admin)).status).toBe(200);
+    await h.ctx.repos.settings.set(PUBLIC_READ_KEY, true, 'test', NOW);
+    expect((await h.get(path(h, '64500'), null)).status).toBe(200);
   });
 });
