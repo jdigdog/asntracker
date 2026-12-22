@@ -168,6 +168,17 @@ describe('budget guard', () => {
     expect(r.due.map((d) => d.mode)).toContain('window');
   });
 
+  it('a pool too small for the tick drops elevated rounds and keeps baseline', () => {
+    const seoul = regionByName('Seoul');
+    const at = new Date(Date.parse(seoul.windowStart) + 2 * 60_000);
+    const tiny: ProbeLimits = { remaining: 0, limitPerHour: 500, resetAt: null, creditsRemaining: 5 };
+    const r = planTick({ at, regions: plan.regions, targets: plan.targets, sources: SOURCES, settings, limits: tiny });
+    expect(r.due).toEqual([]);
+    expect(r.droppedForRemaining.map((d) => d.mode)).toContain('window');
+    const top = new Date('2026-12-24T05:00:00Z');
+    expect(planTick({ at: top, regions: plan.regions, targets: plan.targets, sources: SOURCES, settings, limits: tiny }).due).toHaveLength(20);
+  });
+
   it('simulated window day with credits runs every window round', () => {
     const credited: ProbeLimits = { remaining: 500, limitPerHour: 500, resetAt: null, creditsRemaining: 75_000 };
     const day = simulateDay('2027-01-09', settings, credited);
