@@ -69,3 +69,27 @@ export function pathLabels(hashes: Iterable<string | null>): Map<string, { label
 }
 
 export const asLabel = (asn: number | null | undefined) => (asn === null || asn === undefined ? 'Unknown AS' : `AS${asn}`);
+
+/**
+ * Names each distinct AS path (by hash) in words, from one hop path per hash: the networks that
+ * set it apart from the other paths, e.g. "via <ASN> <network name>". Empty when unknown.
+ */
+export function describePaths(paths: readonly (readonly [string, Path | null])[]): (hash: string | null) => string {
+  const info = new Map<string, { asns: number[]; names: Map<number, string> }>();
+  for (const [hash, path] of paths) {
+    if (!path) continue;
+    const names = new Map<number, string>();
+    for (const h of path.hops) if (h.asn !== null && h.asnName) names.set(h.asn, h.asnName);
+    info.set(hash, { asns: asPathOf(path.hops), names });
+  }
+  const all = [...info.values()];
+  const common = new Set(all.length > 1 ? all[0]!.asns.filter((a) => all.every((x) => x.asns.includes(a))) : []);
+  return (hash) => {
+    const i = hash ? info.get(hash) : undefined;
+    if (!i || i.asns.length === 0) return '';
+    const distinct = i.asns.filter((a) => !common.has(a));
+    const shown = distinct.length ? distinct : i.asns;
+    return `via ${shown.map((a) => (i.names.get(a) ? `${asLabel(a)} ${i.names.get(a)}` : asLabel(a))).join(' \u2192 ')}`;
+  };
+}
+

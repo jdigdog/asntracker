@@ -10,6 +10,8 @@ export interface PathSegment {
   start: string;
   end: string;
   samples: number;
+  /** Set when the run alternated between two paths sample by sample (likely ECMP): both hashes. */
+  balanced?: [string | null, string | null];
 }
 
 export interface Lane {
@@ -70,16 +72,17 @@ export function buildModel(
         segments.push({ asHash: p.asHash, label: lab?.label ?? 'unknown path', colorIndex: lab?.index ?? -1, start: p.t, end: p.t, samples: 1 });
       }
     }
+    const merged = mergeAlternating(segments);
     const usable = points.filter((p) => p.status === 'ok');
     const losses = usable.map((p) => p.lossPct).filter((x): x is number => x !== null);
     return {
       key,
       sourceId: l.sourceId,
       targetId: l.targetId,
-      title: `${s ? s.metro : l.sourceId} \u2192 ${t ? (t.label ?? t.host) : l.targetId}`,
+      title: `${s ? [s.metro, s.networkName].filter(Boolean).join(' \u00b7 ') : l.sourceId} \u2192 ${t ? (t.label ?? t.host) : l.targetId}`,
       selected: l.sourceId === selected.sourceId && (selected.targetId === undefined || l.targetId === selected.targetId),
       points,
-      segments,
+      segments: merged,
       gaps: l.gaps,
       events: data.events.filter((e) => e.sourceId === l.sourceId && e.targetId === l.targetId).sort((a, b) => byTime(a.occurredAt, b.occurredAt)),
       maxLossPct: losses.length ? Math.max(...losses) : null,
@@ -108,6 +111,44 @@ export function buildModel(
     originAsns: [...new Set(states.flatMap((s) => s.origins.map((o) => o.asn)))].sort((a, b) => a - b),
     selectedShift: shifts[shifts.length - 1] ?? null,
   };
+}
+
+/** Fewest alternating segments that count as load balancing rather than real path changes. */
+export const MIN_ALTERNATING_SEGMENTS = 4;
+
+/**
+ * Collapses runs where a lane flips between the same two paths segment after segment (A B A B…)
+ * into one "load-balanced" segment. Per-sample flapping between two equal-cost paths is ECMP,
+ * and drawn as dozens of stripes it hides the changes that matter.
+ */
+export function mergeAlternating(segments: PathSegment[]): PathSegment[] {
+  const out: PathSegment[] = [];
+  let i = 0;
+  while (i < segments.length) {
+    let j = i + 1;
+    if (i + 1 < segments.length && segments[i + 1]!.asHash !== segments[i]!.asHash) {
+      while (j + 1 < segments.length && segments[j + 1]!.asHash === segments[j - 1]!.asHash) j++;
+      j++;
+    }
+    const run = segments.slice(i, j);
+    if (run.length >= MIN_ALTERNATING_SEGMENTS) {
+      const [a, b] = [run[0]!, run[1]!];
+      out.push({
+        asHash: a.asHash,
+        label: `${a.label}/${b.label}`,
+        colorIndex: a.colorIndex,
+        start: a.start,
+        end: run[run.length - 1]!.end,
+        samples: run.reduce((n, x) => n + x.samples, 0),
+        balanced: [a.asHash, b.asHash],
+      });
+      i = j;
+    } else {
+      out.push(segments[i]!);
+      i++;
+    }
+  }
+  return out;
 }
 
 /** The last point before `sampleId` in the lane whose path differs, for a before/after comparison. */

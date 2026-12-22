@@ -44,12 +44,13 @@ describe.each(data.campaigns.map((c) => [c.id]))('scenario %s', (campaignId) => 
     expect(opt.grid).toHaveLength(2 + laneCount);
     expect(opt.series.some((s) => s.id.startsWith('bgp-origin-'))).toBe(true);
     expect(opt.series.some((s) => s.id === 'bgp-announcements')).toBe(true);
-    // Every lane shades the window and colours at least two distinct paths.
+    // Every lane shades the window and names at least two distinct paths (a load-balanced band
+    // names both of its paths, "P3/P4 load-balanced").
     const loss = opt.series.filter((s) => /^lane-\d+-loss$/.test(s.id));
     expect(loss).toHaveLength(laneCount);
     for (const l of loss) {
-      const names = l.markArea!.data.map((d) => d[0].name);
-      expect(names.filter((n) => n && /^P\d+$/.test(n)).length).toBeGreaterThanOrEqual(2);
+      const names = l.markArea!.data.map((d) => d[0].name ?? '');
+      expect(new Set(names.flatMap((n) => n.match(/\bP\d+\b/g) ?? [])).size).toBeGreaterThanOrEqual(2);
     }
     expect(screen.getByRole('heading', { name: /Selected pair/ })).toBeTruthy();
     expect(screen.getAllByRole('row').length).toBeGreaterThan(data.events.filter((e) => e.regionId === region.id).length);
