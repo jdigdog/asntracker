@@ -1,8 +1,12 @@
 import type { IncidentSummary } from '@routemon/contracts';
+import { loadScenario } from '@routemon/contracts/fixtures';
 import { describe, expect, it } from 'vitest';
 import { checkGrounding, incidentFacts, incidentRules, sentenceCount } from './grounding';
 import { templateNarrative } from './template';
-import { CORRUPTED_REPLY, GOOD_REPLIES, expectedIncidents, summaryOf } from './testing';
+import { CORRUPTED_REPLY, GOOD_REPLIES, withTestId } from './testing';
+
+const expectedIncidents = (loadScenario().expectedIncidents as unknown as { incidents: { summary: IncidentSummary }[] }).incidents;
+const summaryOf = (i: number) => withTestId(expectedIncidents[i]!.summary, i);
 
 const check = (text: string, s: IncidentSummary) => checkGrounding(text, incidentFacts(s), incidentRules(s));
 
