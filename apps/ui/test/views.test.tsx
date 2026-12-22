@@ -64,6 +64,11 @@ describe.each(data.campaigns.map((c) => [c.id]))('scenario %s', (campaignId) => 
     expect(within(before).getAllByText(/Removed/).length).toBeGreaterThan(0);
     expect(within(after).getAllByText(/Unresolved segment/).length).toBeGreaterThan(0);
     expect(within(after).getAllByText(/not counted as loss/).length).toBeGreaterThan(0);
+    // The path visualization draws the same hops as focusable nodes, marking added and removed ones.
+    const graph = screen.getByRole('region', { name: /Path visualization/ });
+    expect(within(graph).getAllByRole('img', { name: /Only in the path after \(added\)/ }).length).toBeGreaterThan(0);
+    expect(within(graph).getAllByRole('img', { name: /Only in the path before \(removed\)/ }).length).toBeGreaterThan(0);
+    expect(within(graph).getByRole('list', { name: 'Networks on these paths' })).toBeTruthy();
     fireEvent.click(screen.getByRole('tab', { name: 'AS_PATH Sankey' }));
     const links = await screen.findByRole('table', { name: 'AS_PATH links' });
     expect(within(links).getAllByRole('row').length).toBeGreaterThan(1);

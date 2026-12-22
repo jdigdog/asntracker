@@ -10,6 +10,7 @@ import { useAsync } from '../../lib/useAsync';
 import type { Theme } from '../../theme/tokens';
 import { EVENT_LABEL } from '../timeline/model';
 import { InfoTip } from '../../components/InfoTip';
+import { PathGraph } from './PathGraph';
 
 interface PathPair {
   event: Event | null;
@@ -174,8 +175,20 @@ function HopsTab({ pair }: { pair: PathPair }) {
     );
   }
   const unenriched = [before, after].some((p) => p && p.enrichedAt === null);
-  const added = [...pair.diff.addedAsns].map(asLabel);
-  const removed = [...pair.diff.removedAsns].map(asLabel);
+  const names = new Map<number, string>();
+  for (const p of [before, after]) for (const h of p?.hops ?? []) if (h.asn !== null && h.asnName) names.set(h.asn, h.asnName);
+  const named = (a: number) => (names.get(a) ? `${asLabel(a)} ${names.get(a)}` : asLabel(a));
+  const asPath = (p: Path | null, mark: Set<number>, Tag: 'del' | 'ins') => {
+    if (!p) return 'not available';
+    const asns = asPathOf(p.hops);
+    if (asns.length === 0) return 'none';
+    return asns.map((a, i) => (
+      <span key={a}>
+        {i > 0 && ' \u2192 '}
+        {mark.has(a) ? <Tag class={Tag === 'del' ? 'as-removed' : 'as-added'}>{named(a)}</Tag> : named(a)}
+      </span>
+    ));
+  };
   return (
     <>
       {unenriched && (
@@ -183,24 +196,18 @@ function HopsTab({ pair }: { pair: PathPair }) {
           <p>Some hops have no ASN yet; AS blocks fill in once enrichment runs.</p>
         </ViewState>
       )}
-      <dl class="facts">
+      <dl class="facts facts-wide">
         <div>
-          <dt>AS path before</dt>
-          <dd>{before ? asPathOf(before.hops).map(asLabel).join(' \u2192 ') || 'none' : 'not available'}</dd>
+          <dt>AS path before{before && after ? ' (struck through: no longer used)' : ''}</dt>
+          <dd>{asPath(before, pair.diff.removedAsns, 'del')}</dd>
         </div>
         <div>
-          <dt>AS path after</dt>
-          <dd>{after ? asPathOf(after.hops).map(asLabel).join(' \u2192 ') || 'none' : 'not available'}</dd>
-        </div>
-        <div>
-          <dt>Added</dt>
-          <dd>{added.length ? added.join(', ') : 'none'}</dd>
-        </div>
-        <div>
-          <dt>Removed</dt>
-          <dd>{removed.length ? removed.join(', ') : 'none'}</dd>
+          <dt>AS path after{before && after ? ' (highlighted: newly used)' : ''}</dt>
+          <dd>{asPath(after, pair.diff.addedAsns, 'ins')}</dd>
         </div>
       </dl>
+      <PathGraph before={before} after={after} />
+      <h2 class="hop-tables-h">Hop tables</h2>
       <div class="path-compare">
         <PathColumn title="Before" side="before" path={before} sample={pair.before?.sample ?? null} diff={pair.diff} />
         <PathColumn title="After" side="after" path={after} sample={pair.after?.sample ?? null} diff={pair.diff} />

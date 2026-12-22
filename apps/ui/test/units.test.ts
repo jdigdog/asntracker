@@ -18,6 +18,7 @@ import { buildModel, mergeAlternating, previousDifferentPath, type PathSegment }
 import { timelineOption, tooltipText } from '../src/views/timeline/options';
 import { wavesOf } from '../src/views/report/ReportView';
 import { incidentHeadline } from '../src/views/incidents/headline';
+import { layoutPathGraph } from '../src/lib/pathGraph';
 import { mergeAsLinks, sankeyOption } from '../src/views/drill/DrillView';
 
 const SRC = fileURLToPath(new URL('../src/', import.meta.url));
@@ -348,5 +349,49 @@ describe('incident headline', () => {
 
   it('says an open incident is in progress', () => {
     expect(incidentHeadline({ openedAt: '2027-01-09T17:03:00Z', summary: null } as unknown as Parameters<typeof incidentHeadline>[0])).toBe('In progress since 2027-01-09 17:03 UTC');
+  });
+});
+
+describe('path visualization layout', () => {
+  const hop = (ttl: number, address: string | null, asn: number | null, lossPct = 0): Hop => ({
+    ttl, answered: address !== null, address, hostname: null, asn, asnName: asn ? `Net ${asn}` : null,
+    sent: 10, received: 10, lossPct: address ? lossPct : null, rttBestMs: 1, rttAvgMs: address ? ttl : null, rttWorstMs: 1,
+  });
+  const path = (hops: Hop[]) => ({ hops }) as unknown as Path;
+  const before = path([hop(1, '203.0.113.1', 64501), hop(2, '203.0.113.33', 64502), hop(3, null, null), hop(4, null, null), hop(5, '192.0.2.10', 64496)]);
+  const after = path([hop(1, '203.0.113.1', 64501), hop(2, '203.0.113.65', 64503), hop(3, null, null), hop(4, null, null), hop(5, '192.0.2.10', 64500, 33.3)]);
+
+  it('puts shared hops in the middle, removed above and added below', () => {
+    const g = layoutPathGraph(before, after);
+    const by = new Map(g.nodes.map((n) => [n.id, n]));
+    expect(g.compare).toBe(true);
+    expect(by.get('source')).toMatchObject({ side: 'both', row: 1, col: 0 });
+    expect(by.get('ip:203.0.113.1')).toMatchObject({ side: 'both', row: 1, col: 1 });
+    expect(by.get('ip:203.0.113.33')).toMatchObject({ side: 'before', row: 0, col: 2 });
+    expect(by.get('ip:203.0.113.65')).toMatchObject({ side: 'after', row: 2, col: 2 });
+    // The two silent hops are one node in one column, shared by both paths.
+    expect(by.get('silent:3-4')).toMatchObject({ kind: 'silent', side: 'both', col: 3, ttlFrom: 3, ttlTo: 4 });
+    // The target is shared; the card shows the after values and remembers the before ones.
+    const target = by.get('ip:192.0.2.10')!;
+    // Same address, now announced from a different AS: the node shows the current network.
+    expect(target).toMatchObject({ side: 'both', col: 4, asn: 64500 });
+    expect(target.hop!.lossPct).toBe(33.3);
+    expect(target.beforeHop!.lossPct).toBe(0);
+    expect(g.cols).toBe(5);
+    expect(g.rowsUsed).toEqual([0, 1, 2]);
+    const sides = Object.fromEntries(g.links.map((l) => [`${l.from}>${l.to}`, l.side]));
+    expect(sides).toMatchObject({
+      'source>ip:203.0.113.1': 'both',
+      'ip:203.0.113.1>ip:203.0.113.33': 'before',
+      'ip:203.0.113.1>ip:203.0.113.65': 'after',
+    });
+  });
+
+  it('with one path, nothing is added or removed', () => {
+    const g = layoutPathGraph(null, after);
+    expect(g.compare).toBe(false);
+    expect(g.nodes.every((n) => n.side === 'both' && n.row === 1)).toBe(true);
+    expect(g.links.every((l) => l.side === 'both')).toBe(true);
+    expect(g.rowsUsed).toEqual([1]);
   });
 });
