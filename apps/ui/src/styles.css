@@ -576,6 +576,11 @@ details > summary {
   background: var(--state-shifted_elsewhere-fill);
   color: var(--state-shifted_elsewhere-ink);
 }
+.state-shifted_pending.state-badge,
+.state-shifted_pending a {
+  background: var(--state-shifted_pending-fill);
+  color: var(--state-shifted_pending-ink);
+}
 .state-degraded.state-badge,
 .state-degraded a {
   background: var(--state-degraded-fill);

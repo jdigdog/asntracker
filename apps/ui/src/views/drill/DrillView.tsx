@@ -5,7 +5,7 @@ import { useApp } from '../../app/context';
 import { Chart } from '../../components/Chart';
 import { ViewState } from '../../components/ViewState';
 import { asPathOf, diffPaths, groupHops, type PathDiff } from '../../lib/paths';
-import { asnColour } from '../../lib/asnColours';
+import { asnColourer } from '../../lib/asnColours';
 import { NO_ASN_NAMES, useAsnNames, type AsnNames } from '../../lib/asnNames';
 import { fmtMs, fmtPct, fmtTime, MINUTE, toIso } from '../../lib/time';
 import { useAsync } from '../../lib/useAsync';
@@ -337,6 +337,7 @@ export function sankeyOption(data: api.AsPathsResponse, t: Theme, regionAsn?: nu
   const label = (a: number) => (a === regionAsn ? `${names.label(a)} (region ASN)` : names.label(a));
   // The region ASN is a region-role ASN even before the directory answers.
   const roleOf = (a: number) => names.role(a) ?? (a === regionAsn ? 'region' : null);
+  const colourOf = asnColourer(t, roleOf);
   const throughput = new Map<string, number>();
   for (const l of data.links) {
     throughput.set(l.source, (throughput.get(l.source) ?? 0) + l.value);
@@ -377,7 +378,7 @@ export function sankeyOption(data: api.AsPathsResponse, t: Theme, regionAsn?: nu
         data: data.nodes.map((n) => ({
           name: n.id,
           itemStyle:
-            n.asn === regionAsn ? { color: t.ok, borderColor: t.text, borderWidth: 2 } : { color: asnColour(t, n.asn, roleOf(n.asn)) },
+            n.asn === regionAsn ? { color: t.ok, borderColor: t.text, borderWidth: 2 } : { color: colourOf(n.asn) },
         })),
         links: data.links.map((l) => ({ source: l.source, target: l.target, value: l.value })),
       },

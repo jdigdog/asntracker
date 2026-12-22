@@ -20,7 +20,9 @@ export const GLOSSARY = {
   onNewAsn:
     'On new ASN: the latest AS path shift moved this pair to a path that crosses the region ASN. This is the migration working as intended.',
   shiftedElsewhere:
-    'Shifted elsewhere: the latest AS path shift moved this pair to a path that does not cross the region ASN (or whose networks are not known yet). Worth a look, not a fault by itself.',
+    'Shifted elsewhere: the latest AS path shift moved this pair to a path whose networks are known and do not include the region ASN. Worth a look, not a fault by itself.',
+  shiftedPending:
+    'Shifted, networks pending: the latest AS path shift moved this pair to a new path, but its hops have not been matched to networks yet. It may well be on the new ASN; check again once the networks are filled in. Not a fault by itself.',
   path: 'A distinct sequence of networks (AS path) seen by the probes. Each gets a short name, P1, P2 and so on.',
   loadBalanced: 'The probe alternated between two paths sample by sample. Usually ECMP load balancing, not a real route change.',
   unresolved: 'Hops that did not answer the probe. Usually the cloud provider’s internal network; not counted as loss.',

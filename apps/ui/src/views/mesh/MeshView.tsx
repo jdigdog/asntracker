@@ -308,7 +308,7 @@ function CellCard({
         {region && (
           <>
             <dt>Region ASN on path</dt>
-            <dd>{cell?.onRegionAsn === true ? `yes, AS${region.asn}` : cell?.onRegionAsn === false ? `no, AS${region.asn} not crossed` : 'not known'}</dd>
+            <dd>{cell?.onRegionAsn === true ? `yes, AS${region.asn}` : cell?.onRegionAsn === false ? `no, AS${region.asn} not crossed` : state === 'shifted_pending' ? 'not known yet: networks on this path are pending' : 'not known'}</dd>
           </>
         )}
         <dt>Loss</dt>

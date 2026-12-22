@@ -166,7 +166,7 @@ function TimelineBody({
   loading: boolean;
   onZoom: (z: { start: number; end: number }) => void;
 }) {
-  const { theme, link, go } = useApp();
+  const { theme, link, go, campaign } = useApp();
   const { paths, ready } = usePaths(model);
   // Origins, the region ASN and every network on the lanes' paths, named in one directory call
   // once the paths are in.
@@ -174,7 +174,10 @@ function TimelineBody({
   const names = useAsnNames(asns, ready);
   // Each path named by the networks that set it apart from the others ("via <ASN> <name>").
   const pathText = useMemo(() => describePaths(paths, (a) => names.name(a)), [paths, names]);
-  const option = useMemo(() => timelineOption(data, model, theme, { pathText, regionAsn, names }), [data, model, theme, pathText, regionAsn, names]);
+  const option = useMemo(
+    () => timelineOption(data, model, theme, { pathText, regionAsn, names, excludedAsns: campaign.excludedSourceAsns }),
+    [data, model, theme, pathText, regionAsn, names, campaign.excludedSourceAsns],
+  );
   const empty = model.lanes.length === 0 && data.bgpLane.states.length === 0 && data.events.length === 0;
   if (empty) {
     return (

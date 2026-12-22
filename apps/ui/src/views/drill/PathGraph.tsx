@@ -3,7 +3,7 @@ import { useMemo, useRef, useState } from 'preact/hooks';
 import { InfoTip } from '../../components/InfoTip';
 import { placeCard, useDismiss, type CardPlacement } from '../../lib/floating';
 import { useApp } from '../../app/context';
-import { asnColour } from '../../lib/asnColours';
+import { asnColourer } from '../../lib/asnColours';
 import { NO_ASN_NAMES, type AsnNames } from '../../lib/asnNames';
 import { asPathOf } from '../../lib/paths';
 import { ASN_ROLE_META } from '../../theme/tokens';
@@ -55,7 +55,8 @@ function nodeLabel(n: GraphNode, compare: boolean, names: AsnNames): string {
  */
 export function PathGraph({ before, after, names = NO_ASN_NAMES }: { before: Path | null; after: Path | null; names?: AsnNames }) {
   const { theme } = useApp();
-  const colour = (asn: number | null) => asnColour(theme, asn, names.role(asn));
+  // Distinct transit colours in order of first appearance on the drawn paths.
+  const colour = useMemo(() => asnColourer(theme, (a) => names.role(a)), [theme, names]);
   const g = useMemo(() => layoutPathGraph(before, after), [before, after]);
   const [card, setCard] = useState<{ n: GraphNode; place: CardPlacement } | null>(null);
   // Roving focus: one tab stop for the graph, arrow keys move along it in reading order.

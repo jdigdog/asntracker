@@ -2,11 +2,14 @@ import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/pr
 import type { AsnInfo, api } from '@routemon/contracts';
 import { describe, expect, it, vi } from 'vitest';
 import { createMockServer } from '../mock/server';
-import { asnColour, TRANSIT_SLOTS } from '../src/lib/asnColours';
+import { asnColour, asnColourer, TRANSIT_SLOTS } from '../src/lib/asnColours';
 import { createAsnDirectory, MAX_ASNS_PER_CALL, NULL_NAME_RETRIES, RETRY_NULL_AFTER_MS, type AsnBatchLoader } from '../src/lib/asnDirectory';
 import { asnNamesFrom } from '../src/lib/asnNames';
 import { describePaths } from '../src/lib/paths';
+import { contrast } from '../src/theme/contrast';
 import { displayState, STATE_META, THEMES } from '../src/theme/tokens';
+import type { TimelineModel } from '../src/views/timeline/model';
+import { timelineOption } from '../src/views/timeline/options';
 import { sankeyOption } from '../src/views/drill/DrillView';
 import { hashOf, mockData, renderApp } from './helpers';
 
@@ -182,12 +185,28 @@ describe('mesh path-shifted split', () => {
   it('splits path_shifted by the region-ASN flag and leaves other states alone', () => {
     expect(displayState(cell('path_shifted', true))).toBe('on_region_asn');
     expect(displayState(cell('path_shifted', false))).toBe('shifted_elsewhere');
-    expect(displayState(cell('path_shifted', null))).toBe('shifted_elsewhere');
+    expect(displayState(cell('path_shifted', null))).toBe('shifted_pending');
     expect(displayState(cell('unchanged', true))).toBe('unchanged');
     expect(displayState(cell('degraded', false))).toBe('degraded');
     expect(displayState(undefined)).toBe('no_data');
     expect(STATE_META.on_region_asn.label).toBe('On new ASN');
     expect(STATE_META.shifted_elsewhere.label).toBe('Shifted elsewhere');
+    expect(STATE_META.shifted_pending.label).toBe('Shifted, networks pending');
+  });
+
+  it('a shift whose networks are not known yet has its own calm, distinct display', () => {
+    const pending = STATE_META.shifted_pending;
+    const others = Object.entries(STATE_META).filter(([k]) => k !== 'shifted_pending');
+    expect(others.map(([, m]) => m.glyph)).not.toContain(pending.glyph);
+    expect(others.map(([, m]) => m.label)).not.toContain(pending.label);
+    expect(pending.term).toBe('shiftedPending');
+    expect(pending.description).not.toMatch(/worth a look/i);
+    expect(STATE_META.shifted_elsewhere.description).not.toMatch(/not known/);
+    for (const t of Object.values(THEMES)) {
+      const c = t.states.shifted_pending;
+      expect(contrast(c.ink, c.fill)).toBeGreaterThanOrEqual(4.5);
+      for (const s of ['shifted_elsewhere', 'no_data', 'degraded', 'unreachable'] as const) expect(c.fill, s).not.toBe(t.states[s].fill);
+    }
   });
 
   it('the mock server fills onRegionAsn from the latest sample path and serves the directory', async () => {
@@ -207,6 +226,53 @@ describe('mesh path-shifted split', () => {
     expect(items[0]!.name).toBeTruthy();
     if (c.excludedSourceAsns.length) expect(items[1]).toMatchObject({ role: 'excluded_source' });
     expect((await server.handle({ method: 'GET', url: `/api/asns?campaignId=nope&asns=1` })).status).toBe(400);
+  });
+});
+
+describe('transit colours', () => {
+  it('distinct transit ASNs in one view take distinct colours in order of first appearance', () => {
+    for (const t of Object.values(THEMES)) {
+      const colour = asnColourer(t, (a) => (a === 64500 ? 'region' : null));
+      // These collide under asn % slots.
+      const asns = TRANSIT_SLOTS.map((_, i) => 64501 + i * TRANSIT_SLOTS.length);
+      expect(new Set(asns.map((a) => asnColour(t, a, null))).size).toBe(1);
+      const got = asns.map(colour);
+      expect(new Set(got).size).toBe(asns.length);
+      expect(got).toEqual(TRANSIT_SLOTS.map((i) => t.paths[i]));
+      // Stable for repeat calls; role colours unaffected; once slots run out, the per-ASN fallback.
+      expect(asns.map(colour)).toEqual(got);
+      expect(colour(64500)).toBe(t.ok);
+      expect(colour(null)).toBe(t.textMuted);
+      expect(colour(70000)).toBe(asnColour(t, 70000, null));
+    }
+  });
+
+  it('timeline origin bands have their final colours before the directory answers', () => {
+    const t = THEMES.light;
+    const regionAsn = 64500;
+    const excluded = 64511;
+    const transits = [64501, 64506];
+    const originAsns = [regionAsn, ...transits, excluded].sort((a, b) => a - b);
+    const data = {
+      from: '2027-01-09T16:00:00Z',
+      to: '2027-01-09T18:00:00Z',
+      window: { start: '2027-01-09T17:00:00Z', end: '2027-01-09T17:30:00Z' },
+      bgpLane: { states: [{ polledAt: '2027-01-09T16:00:00Z', origins: originAsns.map((asn) => ({ asn, peerShare: 0.25 })) }], updateBuckets: [], gaps: [] },
+      sourceLanes: [],
+      events: [],
+    } as unknown as api.TimelineResponse;
+    const model = { prefixes: ['192.0.2.0/24'], originAsns, bgpEvents: [], lanes: [], labels: new Map() } as unknown as TimelineModel;
+    const colours = (names?: ReturnType<typeof asnNamesFrom>) => {
+      const opt = timelineOption(data, model, t, { regionAsn, excludedAsns: [excluded], names }) as unknown as { series: { id: string; lineStyle?: { color: string } }[] };
+      return new Map(opt.series.filter((x) => x.id.startsWith('bgp-origin-')).map((x) => [Number(x.id.slice('bgp-origin-'.length)), x.lineStyle!.color]));
+    };
+    const before = colours();
+    const after = colours(asnNamesFrom((asn) => ({ asn, name: `NET-${asn}`, role: asn === regionAsn ? 'region' : asn === excluded ? 'excluded_source' : 'other' })));
+    expect([...after]).toEqual([...before]);
+    expect(before.get(regionAsn)).toBe(t.ok);
+    expect(before.get(excluded)).toBe(t.asnRoles.excluded_source);
+    // 64501 and 64506 share a slot under asn % 5; here they differ.
+    expect(before.get(transits[0]!)).not.toBe(before.get(transits[1]!));
   });
 });
 
@@ -297,5 +363,34 @@ describe('ASN names in the views (mock server)', () => {
     expect(card.textContent).toMatch(/Region ASN on path/);
     // The mesh itself does not call the directory.
     expect(asnCalls(server)).toHaveLength(0);
+  });
+
+  it('a shift whose hops have no networks yet reads "Shifted, networks pending", not "Shifted elsewhere"', async () => {
+    const at = new Date(Date.parse(shift.occurredAt) + 15 * 60_000).toISOString();
+    // Enrichment lagging: no hop has an ASN, so the API cannot say whether the region ASN is crossed.
+    await renderApp({
+      hash: hashOf('/mesh', { campaign: campaignId, at }),
+      mutate: (d) => {
+        for (const p of d.paths) for (const h of p.hops) h.asn = null;
+      },
+    });
+    const table = await screen.findByRole('table', { name: /Mesh at/ });
+    const states = new Set([...table.querySelectorAll('a[data-state]')].map((a) => a.getAttribute('data-state')));
+    expect(states.has('shifted_pending')).toBe(true);
+    expect(states.has('shifted_elsewhere')).toBe(false);
+    expect(states.has('on_region_asn')).toBe(false);
+    const pending = table.querySelector<HTMLElement>('a[data-state="shifted_pending"]')!;
+    expect(pending.getAttribute('aria-label')).toMatch(/Shifted, networks pending/);
+    const legend = screen.getByText('What the cell states mean').closest('details')!;
+    expect(within(legend).getByText('Shifted, networks pending')).toBeTruthy();
+    expect(within(legend).getByRole('button', { name: 'About Shifted, networks pending' })).toBeTruthy();
+    fireEvent.mouseEnter(pending);
+    const card = await waitFor(() => {
+      const c = document.querySelector('.cell-card');
+      expect(c).not.toBeNull();
+      return c!;
+    });
+    expect(card.textContent).toMatch(/Shifted, networks pending/);
+    expect(card.textContent).toMatch(/networks on this path are pending/);
   });
 });
