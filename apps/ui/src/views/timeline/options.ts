@@ -1,7 +1,8 @@
 import type { api } from '@routemon/contracts';
 import { asLabel } from '../../lib/paths';
-import { byTime, fmtTime } from '../../lib/time';
+import { byTime, fmtMs, fmtPct, fmtTick, fmtTime } from '../../lib/time';
 import type { Theme } from '../../theme/tokens';
+import { esc } from '../../lib/html';
 import { EVENT_LABEL, EVENT_MARK, type TimelineModel } from './model';
 
 /** Layout constants (px). */
@@ -26,7 +27,16 @@ const alpha = (hex: string, a: number) => {
  * one lane per source with path colouring (and P-labels), loss bars, RTT line, event markers,
  * window shading and coverage gaps. Series ids carry what a click needs.
  */
-export function timelineOption(data: api.TimelineResponse, model: TimelineModel, t: Theme) {
+export interface TimelineExtras {
+  /** Plain-words description of an AS path hash, e.g. "via <ASN> <network name>". */
+  pathText?: (hash: string | null) => string;
+  /** The region ASN, labelled as such in the origin panel. */
+  regionAsn?: number;
+}
+
+export function timelineOption(data: api.TimelineResponse, model: TimelineModel, t: Theme, extras: TimelineExtras = {}) {
+  const pathText = extras.pathText ?? (() => '');
+  const originLabel = (asn: number) => (asn === extras.regionAsn ? `${asLabel(asn)} (region ASN, new)` : asLabel(asn));
   const grids: object[] = [];
   const xAxes: object[] = [];
   const yAxes: object[] = [];
@@ -37,7 +47,7 @@ export function timelineOption(data: api.TimelineResponse, model: TimelineModel,
   const yBase = { axisLabel: { color: t.textMuted, fontSize: 10 }, axisLine: { lineStyle: { color: t.border } }, splitLine: { lineStyle: { color: alpha(t.border, 0.25) } } };
   const windowArea = (label: boolean) => [
     [
-      { name: label ? 'window' : '', xAxis: data.window.start, itemStyle: { color: t.window }, label: { show: label, color: t.text, position: 'insideTopRight', fontSize: 10 } },
+      { name: label ? 'window' : '', xAxis: data.window.start, itemStyle: { color: t.window }, label: { show: label, color: t.text, position: 'insideTop', fontSize: 10 } },
       { xAxis: data.window.end },
     ],
   ];
@@ -46,9 +56,26 @@ export function timelineOption(data: api.TimelineResponse, model: TimelineModel,
       { name: 'no data', xAxis: g.startedAt, itemStyle: { color: t.gap, borderColor: t.textMuted, borderType: 'dotted', borderWidth: 1 }, label: { color: t.text, fontSize: 10 } },
       { xAxis: g.endedAt ?? data.to },
     ]);
+  const span = Math.max(1, Date.parse(data.to) - Date.parse(data.from));
+  /** Markers closer than 1.5% of the range are stepped down so they don't sit on each other. */
+  const stagger = (events: readonly api.TimelineResponse['events'][number][], top: number) => {
+    let lastT = -Infinity;
+    let y = top;
+    return events.map((e) => {
+      const at = Date.parse(e.occurredAt);
+      y = at - lastT < span * 0.015 ? Math.max(top - 60, y - 20) : top;
+      lastT = at;
+      return { e, y };
+    });
+  };
+  const pathName = (hash: string | null) => {
+    const l = hash ? model.labels.get(hash) : undefined;
+    const via = pathText(hash);
+    return l ? `${l.label}${via ? ` ${via}` : ''}` : 'unknown path';
+  };
   const addGrid = (height: number, title: string) => {
     const index = grids.length;
-    grids.push({ left: 64, right: 64, top, height });
+    grids.push({ left: 64, right: 96, top, height });
     titles.push({ text: title, left: 64, top: top - 22, textStyle: { color: t.text, fontSize: 12, fontWeight: 600 } });
     top += height + GAP;
     return index;
@@ -62,7 +89,7 @@ export function timelineOption(data: api.TimelineResponse, model: TimelineModel,
   model.originAsns.forEach((asn, i) => {
     series.push({
       id: `bgp-origin-${asn}`,
-      name: asLabel(asn),
+      name: originLabel(asn),
       type: 'line',
       xAxisIndex: g0,
       yAxisIndex: yAxes.length - 1,
@@ -72,7 +99,7 @@ export function timelineOption(data: api.TimelineResponse, model: TimelineModel,
       lineStyle: { width: 1, color: t.paths[i % t.paths.length] },
       itemStyle: { color: t.paths[i % t.paths.length] },
       areaStyle: { opacity: 0.55 },
-      endLabel: { show: true, formatter: asLabel(asn), color: t.text, fontSize: 10 },
+      endLabel: { show: true, formatter: asn === extras.regionAsn ? `${asLabel(asn)} (new)` : asLabel(asn), color: t.text, fontSize: 10 },
       data: states.map((s) => [s.polledAt, Math.round((s.origins.find((o) => o.asn === asn)?.peerShare ?? 0) * 1000) / 10]),
       ...(i === 0 ? { markArea: { silent: true, data: [...windowArea(true), ...gapAreas(data.bgpLane.gaps)] } } : {}),
     });
@@ -86,7 +113,7 @@ export function timelineOption(data: api.TimelineResponse, model: TimelineModel,
     symbolSize: 14,
     itemStyle: { color: t.text, borderColor: t.surface, borderWidth: 1 },
     label: { show: true, position: 'top', color: t.text, fontSize: 10, formatter: (p: { data: { short: string } }) => p.data.short },
-    data: model.bgpEvents.map((e) => ({ value: [e.occurredAt, 100, e.id], symbol: EVENT_MARK[e.type].symbol, short: EVENT_MARK[e.type].short, name: EVENT_LABEL[e.type] })),
+    data: stagger(model.bgpEvents, 100).map(({ e, y }) => ({ value: [e.occurredAt, y, e.id], symbol: EVENT_MARK[e.type].symbol, short: EVENT_MARK[e.type].short, name: EVENT_LABEL[e.type], severity: e.severity, prefix: e.prefix })),
     z: 10,
   });
 
@@ -138,7 +165,7 @@ export function timelineOption(data: api.TimelineResponse, model: TimelineModel,
   /* ----- one lane per source ----- */
   model.lanes.forEach((lane, i) => {
     const g = addGrid(LANE_H, `${lane.selected ? '\u25b6 ' : ''}${lane.title}`);
-    xAxes.push({ ...xBase, gridIndex: g, axisLabel: { show: i === model.lanes.length - 1, color: t.textMuted } });
+    xAxes.push({ ...xBase, gridIndex: g, axisLabel: { show: i === model.lanes.length - 1, color: t.textMuted, formatter: fmtTick } });
     yAxes.push({ ...yBase, gridIndex: g, type: 'value', min: 0, max: 100, name: 'loss %', nameTextStyle: { color: t.textMuted } });
     const lossAxis = yAxes.length - 1;
     yAxes.push({ ...yBase, gridIndex: g, type: 'value', position: 'right', name: 'RTT ms', nameTextStyle: { color: t.textMuted }, splitLine: { show: false } });
@@ -147,7 +174,12 @@ export function timelineOption(data: api.TimelineResponse, model: TimelineModel,
     const pathAreas = lane.segments.map((s) => {
       const color = s.colorIndex >= 0 ? t.paths[s.colorIndex % t.paths.length]! : t.textMuted;
       return [
-        { name: s.label, xAxis: s.start, itemStyle: { color: alpha(color, 0.22), borderColor: color, borderWidth: 1 }, label: { color: t.text, fontSize: 10, position: 'insideTopLeft' } },
+        {
+          name: s.balanced ? `${s.label} load-balanced` : s.label,
+          xAxis: s.start,
+          itemStyle: { color: alpha(color, s.balanced ? 0.12 : 0.22), borderColor: color, borderWidth: 1, borderType: s.balanced ? 'dashed' : 'solid' },
+          label: { color: t.text, fontSize: 10, position: 'insideTopLeft' },
+        },
         { xAxis: s.end },
       ];
     });
@@ -160,7 +192,12 @@ export function timelineOption(data: api.TimelineResponse, model: TimelineModel,
       barMaxWidth: 6,
       barMinHeight: 0,
       itemStyle: { color: t.loss },
-      data: ok.map((p) => ({ value: [p.t, p.reached === false ? 100 : (p.lossPct ?? 0), p.sampleId] })),
+      data: ok.map((p) => ({
+        value: [p.t, p.reached === false ? 100 : (p.lossPct ?? 0), p.sampleId],
+        path: pathName(p.asHash),
+        lane: lane.title,
+        unreached: p.reached === false,
+      })),
       markArea: { silent: true, data: [...windowArea(i === 0), ...pathAreas, ...gapAreas(lane.gaps)] },
     });
     // RTT with a break at every gap and every sample without a result.
@@ -194,7 +231,7 @@ export function timelineOption(data: api.TimelineResponse, model: TimelineModel,
       symbolSize: 13,
       itemStyle: { color: t.text, borderColor: t.surface, borderWidth: 1 },
       label: { show: true, position: 'top', color: t.text, fontSize: 10, formatter: (p: { data: { short: string } }) => p.data.short },
-      data: lane.events.map((e) => ({ value: [e.occurredAt, 92, e.id], symbol: EVENT_MARK[e.type].symbol, short: EVENT_MARK[e.type].short, name: EVENT_LABEL[e.type] })),
+      data: stagger(lane.events, 92).map(({ e, y }) => ({ value: [e.occurredAt, y, e.id], symbol: EVENT_MARK[e.type].symbol, short: EVENT_MARK[e.type].short, name: EVENT_LABEL[e.type], severity: e.severity })),
       z: 10,
     });
   });
@@ -215,11 +252,50 @@ export function timelineOption(data: api.TimelineResponse, model: TimelineModel,
     xAxis: xAxes,
     yAxis: yAxes,
     axisPointer: { link: [{ xAxisIndex: 'all' }] },
-    tooltip: { trigger: 'item', confine: true },
+    tooltip: { trigger: 'axis', confine: true, axisPointer: { type: 'line', lineStyle: { color: t.textMuted, type: 'dashed' } }, formatter: tooltipText },
     dataZoom: [
       { type: 'inside', xAxisIndex: allX, filterMode: 'none' },
       { type: 'slider', xAxisIndex: allX, bottom: 12, height: 22, filterMode: 'none', labelFormatter: (v: number) => fmtTime(new Date(v).toISOString()).slice(5, 16) },
     ],
     series,
   };
+}
+
+
+interface TooltipParam {
+  seriesId?: string;
+  seriesName?: string;
+  axisValue?: number | string;
+  marker?: string;
+  value?: unknown;
+  data?: { value?: unknown[]; path?: string; lane?: string; unreached?: boolean; name?: string; severity?: string; prefix?: string | null } | unknown[];
+}
+
+/**
+ * Crosshair tooltip: everything in the hovered panel at that instant, in words. ECharts renders
+ * the string as HTML, so every value is escaped.
+ */
+export function tooltipText(raw: TooltipParam | TooltipParam[]): string {
+  const list = Array.isArray(raw) ? raw : [raw];
+  if (list.length === 0) return '';
+  const head = list[0]!.axisValue;
+  const lines: string[] = [];
+  if (head !== undefined) lines.push(`<strong>${esc(fmtTime(new Date(typeof head === 'number' ? head : Date.parse(head)).toISOString()))}</strong>`);
+  for (const p of list) {
+    const id = p.seriesId ?? '';
+    const d = (Array.isArray(p.data) ? { value: p.data } : (p.data ?? {})) as Exclude<TooltipParam['data'], unknown[] | undefined>;
+    const v = d.value ?? (Array.isArray(p.value) ? p.value : []);
+    const y = v[1];
+    const mark = p.marker ?? '';
+    if (id.startsWith('bgp-origin-')) lines.push(`${mark}${esc(p.seriesName)} is origin for ${esc(y)}% of peers`);
+    else if (id === 'bgp-announcements' || id === 'bgp-withdrawals') lines.push(`${mark}${esc(p.seriesName)}: ${esc(y)}`);
+    else if (id === 'bgp-collectors') lines.push(`${mark}Collectors seeing the prefix: ${esc(y)}`);
+    else if (id.endsWith('-events')) lines.push(`${mark}<strong>${esc(d.name)}</strong>${d.severity ? `, ${esc(d.severity)} severity` : ''}${d.prefix ? ` (${esc(d.prefix)})` : ''}. Click for detail.`);
+    else if (/-loss$/.test(id)) {
+      if (d.lane) lines.push(`${mark}<strong>${esc(d.lane)}</strong>`);
+      lines.push(`${d.lane ? '&nbsp;&nbsp;' : mark}Path ${esc(d.path ?? 'unknown')}`);
+      lines.push(d.unreached ? '&nbsp;&nbsp;Did not reach the target' : `&nbsp;&nbsp;Loss ${esc(fmtPct(typeof y === 'number' ? y : null))}`);
+    } else if (/-rtt$/.test(id) && typeof y === 'number') lines.push(`&nbsp;&nbsp;RTT ${esc(fmtMs(y))}`);
+  }
+  return lines.join('<br/>');
 }

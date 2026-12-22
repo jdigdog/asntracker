@@ -6,6 +6,8 @@ import { asLabel } from '../../lib/paths';
 import { byTime, fmtDuration, fmtPct, fmtTime, minutesBetween, ms } from '../../lib/time';
 import { useAsync } from '../../lib/useAsync';
 import { EVENT_LABEL } from '../timeline/model';
+import { InfoTip } from '../../components/InfoTip';
+import { regionLabel } from '../../lib/regions';
 
 /** Regions grouped into waves by the UTC date their window starts. */
 export function wavesOf(regions: Region[]): { id: string; regions: Region[] }[] {
@@ -42,7 +44,7 @@ export function ReportView() {
             <select value={wave.id} onChange={(e) => go('/report', { wave: (e.target as HTMLSelectElement).value })}>
               {waves.map((w) => (
                 <option key={w.id} value={w.id}>
-                  {w.id} ({w.regions.map((r) => r.name).join(', ')})
+                  {w.id} ({w.regions.map(regionLabel).join(', ')})
                 </option>
               ))}
             </select>
@@ -88,7 +90,10 @@ function WaveSummary({ reports }: { reports: api.ReportResponse[] }) {
       <dl class="facts facts-inline">
         <div>
           <dt>Status</dt>
-          <dd>{complete ? '\u2713 Final' : '\u270e Draft: windows or settle periods still running'}</dd>
+          <dd>
+            {complete ? '\u2713 Final' : '\u270e Draft'}
+            {!complete && <InfoTip text="Windows or settle periods are still running, so figures can change." label="draft status" />}
+          </dd>
         </div>
         <div>
           <dt>Prefixes flipped</dt>
@@ -97,7 +102,10 @@ function WaveSummary({ reports }: { reports: api.ReportResponse[] }) {
           </dd>
         </div>
         <div>
-          <dt>Slowest time to full visibility</dt>
+          <dt>
+            Slowest time to full visibility
+            <InfoTip term="timeToFullVisibility" label="time to full visibility" />
+          </dt>
           <dd>{ttv.length ? fmtDuration(Math.max(...ttv)) : '\u2014'}</dd>
         </div>
         <div>
@@ -118,7 +126,7 @@ function RegionReport({ region, report, timelineHref }: { region: Region; report
   return (
     <section class="card report-region" aria-labelledby={`rep-${region.id}`}>
       <h2 id={`rep-${region.id}`}>
-        {region.name} ({asLabel(region.asn)}){' '}
+        {regionLabel(region)} \u00b7 {asLabel(region.asn)}{' '}
         <span class="tag">{report.complete ? '\u2713 final' : '\u270e draft'}</span>
       </h2>
       <p class="muted">

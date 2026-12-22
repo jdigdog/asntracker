@@ -1,15 +1,17 @@
-import type { Event, Source, Target, api } from '@routemon/contracts';
-import { useMemo } from 'preact/hooks';
+import type { Event, Path, Source, Target, api } from '@routemon/contracts';
+import { useEffect, useMemo } from 'preact/hooks';
+import { InfoTip } from '../../components/InfoTip';
 import { call } from '../../api/client';
 import { useApp } from '../../app/context';
 import { Chart } from '../../components/Chart';
 import { ViewState } from '../../components/ViewState';
-import { asLabel } from '../../lib/paths';
+import { asLabel, describePaths } from '../../lib/paths';
 import { chooseResolution } from '../../lib/resolution';
-import { byTime, fmtClock, fmtPct, fmtTime, toIso } from '../../lib/time';
+import { byTime, fmtClock, fmtPct, fmtTime, HOUR, MINUTE, ms, toIso } from '../../lib/time';
 import { useAsync } from '../../lib/useAsync';
 import { buildModel, EVENT_LABEL, EVENT_MARK, previousDifferentPath, type Lane, type TimelineModel } from './model';
 import { timelineHeight, timelineOption } from './options';
+import { regionLabel } from '../../lib/regions';
 
 /** BGP lane on top, one lane per source below, for one region over the selected range. */
 export function TimelineView() {
@@ -38,6 +40,27 @@ export function TimelineView() {
   );
   const model = useMemo(() => (timeline.data ? buildModel(timeline.data, lookup, { sourceId: q.source, targetId: q.target }) : null), [timeline.data, lookup, q.source, q.target]);
 
+  // With no explicit range, open on the region's window (plus an hour either side, and the
+  // mesh instant if one was passed) once it has started, instead of a 24 h span where the
+  // two-hour window is a sliver at one edge. The range goes into the URL like any other range,
+  // so it is shareable and the other views keep it until a preset or zoom changes it.
+  useEffect(() => {
+    if (!region || q.from || q.to) return;
+    const n = ms(now);
+    const ws = ms(region.windowStart);
+    if (ws > n) return;
+    const at = q.at ? ms(q.at) : NaN;
+    let from = Math.min(ws - HOUR, Number.isNaN(at) ? Infinity : at - HOUR);
+    let to = Math.min(n, Math.max(ms(region.windowEnd) + HOUR, Number.isNaN(at) ? -Infinity : at + 15 * MINUTE));
+    // An instant far from the window would make the span huge (and the API refuses ranges over
+    // its limit): centre on the instant alone then.
+    if (!Number.isNaN(at) && to - from > MAX_DEFAULT_SPAN) {
+      from = at - HOUR;
+      to = Math.min(n, at + HOUR);
+    }
+    go('/timeline', { ...q, from: toIso(from), to: toIso(to) }, { replace: true });
+  }, [region?.id, q.from, q.to]);
+
   if (!regionsLoaded) return <ViewState kind="loading" title="Loading regions…" />;
   if (!region) return <ViewState kind="empty" title="This campaign has no regions" />;
 
@@ -53,14 +76,15 @@ export function TimelineView() {
           <select value={region.id} onChange={(e) => go('/timeline', { region: (e.target as HTMLSelectElement).value })}>
             {regions.map((r) => (
               <option key={r.id} value={r.id}>
-                {r.name} ({asLabel(r.asn)})
+                {regionLabel(r)} \u00b7 {asLabel(r.asn)}
               </option>
             ))}
           </select>
         </label>
         <p class="muted">
-          Window {fmtTime(region.windowStart)} to {fmtTime(region.windowEnd)}. Showing {fmtTime(range.from)} to {fmtTime(range.to)} at {resolution} resolution. Zoom
-          the chart to load a narrower range in more detail.
+          {regionLabel(region)} moves to {asLabel(region.asn)} in the window <InfoTip term="window" label="window" /> {fmtTime(region.windowStart)} to{' '}
+          {fmtTime(region.windowEnd)}. Showing {fmtTime(range.from)} to {fmtTime(range.to)} at {resolution} resolution
+          <InfoTip term="resolution" label="resolution" />. Hover the chart for values at any minute; drag or scroll on it to zoom.
         </p>
       </div>
       {learning && (
@@ -74,6 +98,7 @@ export function TimelineView() {
         <TimelineBody
           model={model}
           data={timeline.data}
+          regionAsn={region.asn}
           loading={timeline.status === 'loading'}
           onZoom={(z) => {
             const span = Date.parse(range.to) - Date.parse(range.from);
@@ -85,19 +110,65 @@ export function TimelineView() {
   );
 }
 
+/** At most this many distinct paths are looked up for their networks. */
+const MAX_PATH_LOOKUPS = 8;
+/** Widest window-centred default range before it falls back to the mesh instant alone. */
+const MAX_DEFAULT_SPAN = 24 * HOUR;
+/**
+ * Hop paths by AS path hash. A hash names one AS path, so its ASNs never change: zooming or
+ * switching lanes reuses what was already fetched. Failed or unenriched lookups are not cached.
+ */
+const pathCache = new Map<string, Path>();
+
+/**
+ * Describes each distinct AS path in words. The timeline only carries a hash per sample, so one
+ * sample per hash is fetched and its hops give the ASNs and their names. Each path is then named
+ * by the networks that set it apart from the others ("via <ASN> <network name>").
+ */
+function usePathText(model: TimelineModel): (hash: string | null) => string {
+  const first = useMemo(() => {
+    const m = new Map<string, number>();
+    for (const lane of model.lanes) for (const p of lane.points) if (p.status === 'ok' && p.asHash && p.pathId !== null && !m.has(p.asHash)) m.set(p.asHash, p.sampleId);
+    return [...m].slice(0, MAX_PATH_LOOKUPS);
+  }, [model]);
+  const key = first.map(([h]) => h).join(',');
+  const paths = useAsync(
+    (signal) =>
+      Promise.all(
+        first.map(([hash, sampleId]) => {
+          const hit = pathCache.get(hash);
+          if (hit) return Promise.resolve([hash, hit] as const);
+          return call('getSamplePath', { path: { sampleId }, signal }).then(
+            (r) => {
+              // Only enriched paths are final; one still waiting for ASN names is fetched again.
+              if (r.path?.enrichedAt) pathCache.set(hash, r.path);
+              return [hash, r.path] as const;
+            },
+            () => [hash, null] as const,
+          );
+        }),
+      ),
+    [key],
+  );
+  return useMemo(() => describePaths(paths.data ?? []), [paths.data]);
+}
+
 function TimelineBody({
   model,
   data,
+  regionAsn,
   loading,
   onZoom,
 }: {
   model: TimelineModel;
   data: api.TimelineResponse;
+  regionAsn: number;
   loading: boolean;
   onZoom: (z: { start: number; end: number }) => void;
 }) {
   const { theme, link, go } = useApp();
-  const option = useMemo(() => timelineOption(data, model, theme), [data, model, theme]);
+  const pathText = usePathText(model);
+  const option = useMemo(() => timelineOption(data, model, theme, { pathText, regionAsn }), [data, model, theme, pathText, regionAsn]);
   const empty = model.lanes.length === 0 && data.bgpLane.states.length === 0 && data.events.length === 0;
   if (empty) {
     return (
@@ -135,12 +206,12 @@ function TimelineBody({
       )}
       {data.truncated && <p class="notice">This range holds more data than one response carries; zoom in to see all of it.</p>}
       <SelectedPair model={model} />
-      <PathLegend model={model} />
+      <PathLegend model={model} pathText={pathText} />
       <Chart option={option} height={timelineHeight(model.lanes.length)} label="Region timeline chart" onClick={onClick} onZoom={onZoom} />
       <EventsTable events={data.events} model={model} />
       <section aria-labelledby="lanes-heading">
         <h2 id="lanes-heading">Lanes as text</h2>
-        <BgpSummary model={model} data={data} />
+        <BgpSummary model={model} data={data} regionAsn={regionAsn} />
         {model.lanes.map((lane) => (
           <details key={lane.key} class="lane-details" open={lane.selected}>
             <summary>
@@ -165,6 +236,15 @@ function TimelineBody({
                     <tr key={`${s.start}-${s.label}`}>
                       <td>
                         <PathSwatch index={s.colorIndex} /> {s.label}
+                        {s.balanced ? (
+                          <>
+                            {' '}
+                            <span class="tag">load-balanced</span>
+                            <InfoTip term="loadBalanced" label="load-balanced" />
+                          </>
+                        ) : (
+                          pathText(s.asHash) && <span class="muted"> {pathText(s.asHash)}</span>
+                        )}
                       </td>
                       <td>{fmtTime(s.start)}</td>
                       <td>{fmtTime(s.end)}</td>
@@ -217,21 +297,34 @@ function SelectedPair({ model }: { model: TimelineModel }) {
   );
 }
 
-function PathLegend({ model }: { model: TimelineModel }) {
+function PathLegend({ model, pathText }: { model: TimelineModel; pathText: (hash: string | null) => string }) {
   if (model.labels.size === 0) return null;
+  const balanced = model.lanes.some((l) => l.segments.some((s) => s.balanced));
   return (
-    <ul class="path-legend" aria-label="Distinct paths">
-      {[...model.labels].map(([hash, l]) => (
-        <li key={hash}>
-          <PathSwatch index={l.index} /> <strong>{l.label}</strong> <code title="AS path hash">{hash.slice(0, 8)}</code>
-        </li>
-      ))}
-      <li class="muted">Bars: loss %. Line: RTT. Shapes mark events. Dotted areas: no data.</li>
-    </ul>
+    <>
+      <ul class="path-legend" aria-label="Distinct paths">
+        {[...model.labels].map(([hash, l]) => (
+          <li key={hash} title={`AS path hash ${hash}`}>
+            <PathSwatch index={l.index} /> <strong>{l.label}</strong> {pathText(hash) && <span>{pathText(hash)}</span>}
+          </li>
+        ))}
+      </ul>
+      <p class="muted small">
+        Paths <InfoTip term="path" label="paths" /> are coloured bands. Red bars: loss %. Black line: RTT. Shapes mark events. Dotted areas: no data.
+        {balanced && (
+          <>
+            {' '}
+            Dashed bands are load-balanced <InfoTip term="loadBalanced" label="load-balanced" />: the probe alternated between two paths.
+          </>
+        )}{' '}
+        Top panels: origin share of peers <InfoTip term="peerShare" label="origin share" />, updates <InfoTip term="updates" label="updates" /> and collectors{' '}
+        <InfoTip term="collectors" label="collectors" />.
+      </p>
+    </>
   );
 }
 
-function BgpSummary({ model, data }: { model: TimelineModel; data: api.TimelineResponse }) {
+function BgpSummary({ model, data, regionAsn }: { model: TimelineModel; data: api.TimelineResponse; regionAsn: number }) {
   const ann = data.bgpLane.updateBuckets.reduce((s, b) => s + b.announcements, 0);
   const wd = data.bgpLane.updateBuckets.reduce((s, b) => s + b.withdrawals, 0);
   return (
@@ -253,7 +346,7 @@ function BgpSummary({ model, data }: { model: TimelineModel; data: api.TimelineR
             <tr key={`${c.prefix}-${c.at}`}>
               <td>{fmtTime(c.at)}</td>
               <td>{c.prefix}</td>
-              <td>{c.origins.map((o) => `${asLabel(o.asn)} ${Math.round(o.peerShare * 100)}%`).join(', ') || 'none'}</td>
+              <td>{c.origins.map((o) => `${asLabel(o.asn)}${o.asn === regionAsn ? ' (region ASN)' : ''} ${Math.round(o.peerShare * 100)}%`).join(', ') || 'none'}</td>
             </tr>
           ))}
         </tbody>

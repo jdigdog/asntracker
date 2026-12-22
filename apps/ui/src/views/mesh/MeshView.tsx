@@ -1,12 +1,14 @@
 import type { Region, Source, Target, api } from '@routemon/contracts';
-import { useMemo, useRef } from 'preact/hooks';
+import { useMemo, useRef, useState } from 'preact/hooks';
 import { useApp } from '../../app/context';
 import { StateBadge } from '../../components/StateBadge';
 import { ViewState } from '../../components/ViewState';
 import { useAsync } from '../../lib/useAsync';
-import { fmtMs, fmtPct, fmtTime, ms } from '../../lib/time';
+import { fmtAgo, fmtMs, fmtPct, fmtTime, ms } from '../../lib/time';
+import { placeCard, useDismiss, type CardPlacement } from '../../lib/floating';
 import { CELL_STATES, STATE_META, type CellState } from '../../theme/tokens';
 import { Scrubber } from './Scrubber';
+import { regionLabel } from '../../lib/regions';
 
 export function sourceName(s: Source): string {
   return [s.metro, s.networkName].filter(Boolean).join(' \u00b7 ');
@@ -116,6 +118,13 @@ function MeshGrid({ data }: { data: api.MeshResponse }) {
   );
   const cells = useMemo(() => new Map(data.cells.map((c) => [`${c.sourceId}|${c.targetId}`, c])), [data.cells]);
   const grid = useRef<HTMLTableElement>(null);
+  // One hover card for the whole grid, fixed to the viewport so the scroll container never clips it.
+  const [card, setCard] = useState<{ ri: number; ci: number; place: CardPlacement } | null>(null);
+  const show = (ri: number, ci: number, el: HTMLElement) => setCard({ ri, ci, place: placeCard(el.getBoundingClientRect(), { height: 240 }) });
+  const hide = () => setCard(null);
+  useDismiss(!!card, hide);
+  const cardSource = card ? data.sources[card.ri] : undefined;
+  const cardTarget = card ? targets[card.ci] : undefined;
 
   // Arrow keys move between cells (roving focus); Home/End jump within a row.
   const onKeyDown = (e: KeyboardEvent) => {
@@ -157,10 +166,18 @@ function MeshGrid({ data }: { data: api.MeshResponse }) {
               const r = regions.get(t.regionId);
               return (
                 <th scope="col" key={t.id} class="mesh-col">
-                  <span class="mesh-col-region">{r?.name ?? t.regionId}</span>
-                  <span class="mesh-col-host">{t.label ?? t.host}</span>
-                  {regionInWindow(r, data.at) && <span class="tag tag-window">in window</span>}
-                  {t.state === 'learning' && <span class="tag">learning</span>}
+                  <span class="mesh-col-region">
+                    {r ? `${regionLabel(r)} \u00b7 AS${r.asn}` : t.regionId}
+                  </span>
+                  <span class="mesh-col-host" title={t.host}>
+                    {t.label ?? t.host}
+                  </span>
+                  {regionInWindow(r, data.at) && (
+<span class="tag tag-window">in window</span>
+                  )}
+                  {t.state === 'learning' && (
+<span class="tag tag-learning">learning</span>
+                  )}
                 </th>
               );
             })}
@@ -170,7 +187,8 @@ function MeshGrid({ data }: { data: api.MeshResponse }) {
           {data.sources.map((s, ri) => (
             <tr key={s.id}>
               <th scope="row" class="mesh-row">
-                {sourceName(s)}
+                {s.metro}
+                {s.networkName && <span class="mesh-row-network">{s.asn ? `${s.networkName} (AS${s.asn})` : s.networkName}</span>}
               </th>
               {targets.map((t, ci) => {
                 const cell = cells.get(`${s.id}|${t.id}`);
@@ -192,8 +210,11 @@ function MeshGrid({ data }: { data: api.MeshResponse }) {
                       data-col={ci}
                       tabIndex={ri === 0 && ci === 0 ? 0 : -1}
                       aria-label={`${sourceName(s)} to ${targetName(t)}: ${detail}. Open in region timeline.`}
-                      title={detail}
                       data-state={state}
+                      onMouseEnter={(e) => show(ri, ci, e.currentTarget as HTMLElement)}
+                      onMouseLeave={hide}
+                      onFocus={(e) => show(ri, ci, e.currentTarget as HTMLElement)}
+                      onBlur={hide}
                     >
                       <span class="state-glyph" aria-hidden="true">
                         {meta.glyph}
@@ -209,6 +230,82 @@ function MeshGrid({ data }: { data: api.MeshResponse }) {
           ))}
         </tbody>
       </table>
+      {card && cardSource && cardTarget && (
+        <CellCard
+          source={cardSource}
+          target={cardTarget}
+          region={regions.get(cardTarget.regionId)}
+          cell={cells.get(`${cardSource.id}|${cardTarget.id}`)}
+          at={data.at}
+          style={card.place}
+        />
+      )}
+    </div>
+  );
+}
+
+/** Hover and focus card for one mesh cell: who probes whom, what was measured, and when. */
+function CellCard({
+  source,
+  target,
+  region,
+  cell,
+  at,
+  style,
+}: {
+  source: Source;
+  target: Target;
+  region: Region | undefined;
+  cell: api.MeshResponse['cells'][number] | undefined;
+  at: string;
+  style: Record<string, string>;
+}) {
+  const state: CellState = cell?.state ?? 'no_data';
+  const meta = STATE_META[state];
+  const probe = source.lastProbe;
+  const probeDiffers = probe?.network && probe.network !== source.networkName;
+  return (
+    // The link's accessible name already carries these facts; the card is the visual version.
+    <div class="cell-card cell-card-open" style={style} aria-hidden="true">
+      <strong>
+        {source.metro}
+        {source.networkName ? ` \u00b7 ${source.networkName}` : ''} {'\u2192'} {target.label ?? target.host}
+      </strong>
+      <span>
+        {meta.glyph} {meta.label}: {meta.description}
+      </span>
+      <dl>
+        <dt>Target</dt>
+        <dd>
+          {target.host}
+          {region ? `, ${regionLabel(region)}` : ''}
+        </dd>
+        {source.asn !== null && (
+          <>
+            <dt>Source network</dt>
+            <dd>
+              AS{source.asn}
+              {source.networkName ? ` ${source.networkName}` : ''}
+            </dd>
+          </>
+        )}
+        {probeDiffers && (
+          <>
+            <dt>Probe used</dt>
+            <dd>
+              {probe.network}
+              {probe.city ? `, ${probe.city}` : ''}
+            </dd>
+          </>
+        )}
+        <dt>Loss</dt>
+        <dd>{fmtPct(cell?.lossPct)}</dd>
+        <dt>Avg RTT</dt>
+        <dd>{fmtMs(cell?.rttAvgMs)}</dd>
+        <dt>Measured</dt>
+        <dd>{cell?.measuredAt ? `${fmtAgo(cell.measuredAt, at)} (${fmtTime(cell.measuredAt)})` : 'no sample near this instant'}</dd>
+      </dl>
+      <span class="cell-card-hint">Select to open this pair in the region timeline.</span>
     </div>
   );
 }

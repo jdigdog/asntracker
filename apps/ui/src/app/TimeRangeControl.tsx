@@ -2,6 +2,7 @@ import { useEffect, useState } from 'preact/hooks';
 import { chooseResolution } from '../lib/resolution';
 import { DAY, fmtTime, fromInputValue, HOUR, ms, toInputValue, toIso } from '../lib/time';
 import { useApp } from './context';
+import { regionLabel } from '../lib/regions';
 
 const PRESETS: { label: string; ms: number }[] = [
   { label: '6 h', ms: 6 * HOUR },
@@ -63,7 +64,7 @@ export function TimeRangeControl() {
             <option value="">Jump to a window…</option>
             {regions.map((r) => (
               <option key={r.id} value={r.id}>
-                {r.name} ({fmtTime(r.windowStart)})
+                {regionLabel(r)}, {fmtTime(r.windowStart)}
               </option>
             ))}
           </select>

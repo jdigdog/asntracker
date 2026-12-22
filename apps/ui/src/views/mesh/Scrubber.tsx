@@ -4,6 +4,7 @@ import { useApp } from '../../app/context';
 import { Chart } from '../../components/Chart';
 import { fmtTime, HOUR, MINUTE, ms, toIso } from '../../lib/time';
 import type { Theme } from '../../theme/tokens';
+import { regionLabel } from '../../lib/regions';
 
 /** Does a region's window overlap the range? Compares parsed times. */
 const overlaps = (r: Region, from: string, to: string) => ms(r.windowEnd) >= ms(from) && ms(r.windowStart) <= ms(to);
@@ -13,7 +14,7 @@ export function scrubberOption(t: Theme, from: string, to: string, at: string, r
   const windows = regions
     .filter((r) => overlaps(r, from, to))
     .map((r) => [
-      { name: r.name, xAxis: r.windowStart, itemStyle: { color: t.window, borderColor: t.accent, borderWidth: 1, borderType: 'dashed' } },
+      { name: regionLabel(r), xAxis: r.windowStart, itemStyle: { color: t.window, borderColor: t.accent, borderWidth: 1, borderType: 'dashed' } },
       { xAxis: r.windowEnd },
     ]);
   return {
@@ -114,7 +115,7 @@ export function Scrubber({ at, onChange, regions }: Props) {
           {visible.map((r) => (
             <li key={r.id}>
               <button type="button" class="link-button" onClick={() => jumpTo(r)}>
-                {r.name}
+                {regionLabel(r)}
               </button>{' '}
               <span class="muted">
                 window {fmtTime(r.windowStart)} to {fmtTime(r.windowEnd)}

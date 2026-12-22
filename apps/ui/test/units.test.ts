@@ -8,15 +8,17 @@ import { generateClientSource } from '../scripts/gen-api-lib';
 import { buildUrl } from '../src/api/client';
 import { parseHash, href } from '../src/app/router';
 import { chooseResolution } from '../src/lib/resolution';
-import { diffPaths, groupHops, pathLabels } from '../src/lib/paths';
-import { byTime, fromInputValue, ms, toInputValue } from '../src/lib/time';
+import { describePaths, diffPaths, groupHops, pathLabels } from '../src/lib/paths';
+import { byTime, fmtAgo, fmtTick, fromInputValue, ms, toInputValue } from '../src/lib/time';
 import { createMeshCache } from '../src/app/meshCache';
 import { THEMES } from '../src/theme/tokens';
 import { changedKeys } from '../src/views/admin/AuditLog';
 import { fromFieldValue } from '../src/views/admin/fields';
-import { buildModel, previousDifferentPath } from '../src/views/timeline/model';
-import { timelineOption } from '../src/views/timeline/options';
+import { buildModel, mergeAlternating, previousDifferentPath, type PathSegment } from '../src/views/timeline/model';
+import { timelineOption, tooltipText } from '../src/views/timeline/options';
 import { wavesOf } from '../src/views/report/ReportView';
+import { incidentHeadline } from '../src/views/incidents/headline';
+import { mergeAsLinks, sankeyOption } from '../src/views/drill/DrillView';
 
 const SRC = fileURLToPath(new URL('../src/', import.meta.url));
 const walk = (dir: string): string[] => readdirSync(dir).flatMap((n) => (statSync(join(dir, n)).isDirectory() ? walk(join(dir, n)) : [join(dir, n)]));
@@ -227,5 +229,141 @@ describe('report', () => {
       ['2027-01-09', ['a', 'c']],
       ['2027-01-16', ['b']],
     ]);
+  });
+});
+
+describe('readability helpers', () => {
+  const seg = (hash: string, i: number): PathSegment => ({
+    asHash: hash,
+    label: hash === 'a' ? 'P1' : hash === 'b' ? 'P2' : 'P3',
+    colorIndex: 0,
+    start: `2027-01-09T17:0${i}:00Z`,
+    end: `2027-01-09T17:0${i + 1}:00Z`,
+    samples: 1,
+  });
+
+  it('collapses a lane flipping between two paths into one load-balanced band', () => {
+    const out = mergeAlternating(['c', 'a', 'b', 'a', 'b', 'a', 'c'].map(seg));
+    expect(out.map((s) => [s.label, s.samples, !!s.balanced])).toEqual([
+      ['P3', 1, false],
+      ['P1/P2', 5, true],
+      ['P3', 1, false],
+    ]);
+    expect(out[1]!.start).toBe('2027-01-09T17:01:00Z');
+    expect(out[1]!.end).toBe('2027-01-09T17:06:00Z');
+  });
+
+  it('never folds a long-held path into a load-balanced band (the migration flip itself)', () => {
+    const long = (s: PathSegment) => ({ ...s, samples: 120 });
+    const segs = ['a', 'b', 'a', 'b'].map(seg);
+    segs[0] = long(segs[0]!);
+    segs[3] = long(segs[3]!);
+    expect(mergeAlternating(segs).map((s) => s.label)).toEqual(['P1', 'P2', 'P1', 'P2']);
+    // A long stretch, then real flapping, then a long stretch: only the flapping folds.
+    const mixed = ['c', 'a', 'b', 'a', 'b', 'c'].map(seg);
+    mixed[0] = long(mixed[0]!);
+    mixed[5] = long(mixed[5]!);
+    expect(mergeAlternating(mixed).map((s) => [s.label, !!s.balanced])).toEqual([
+      ['P3', false],
+      ['P1/P2', true],
+      ['P3', false],
+    ]);
+  });
+
+  it('keeps real path changes (fewer than four alternations) as they are', () => {
+    expect(mergeAlternating(['a', 'b', 'a'].map(seg)).map((s) => s.label)).toEqual(['P1', 'P2', 'P1']);
+    expect(mergeAlternating(['a', 'b', 'c', 'a'].map(seg)).map((s) => s.label)).toEqual(['P1', 'P2', 'P3', 'P1']);
+  });
+
+  it('names each path by the networks that set it apart', () => {
+    const hop = (ttl: number, asn: number | null, asnName: string | null): Hop => ({
+      ttl, answered: asn !== null, address: asn ? `192.0.2.${ttl}` : null, hostname: null, asn, asnName,
+      sent: 10, received: 10, lossPct: 0, rttBestMs: 1, rttAvgMs: 1, rttWorstMs: 1,
+    });
+    const path = (hops: Hop[]) => ({ hops }) as unknown as Path;
+    const text = describePaths([
+      ['h1', path([hop(1, 64501, 'Access'), hop(2, 64502, 'Old Transit'), hop(3, 64496, null)])],
+      ['h2', path([hop(1, 64501, 'Access'), hop(2, 64503, 'New Transit'), hop(3, null, null), hop(4, 64500, 'Region')])],
+      ['h3', null],
+    ]);
+    expect(text('h1')).toBe('via AS64502 Old Transit \u2192 AS64496');
+    expect(text('h2')).toBe('via AS64503 New Transit \u2192 AS64500 Region');
+    expect(text('h3')).toBe('');
+    expect(text(null)).toBe('');
+  });
+
+  it('crosshair tooltip lists path, loss, RTT and events in words, escaped', () => {
+    const html = tooltipText([
+      { seriesId: 'lane-0-loss', axisValue: Date.parse('2027-01-09T17:04:00Z'), data: { value: ['t', 33.3, 1], path: 'P2 via <b>x</b>', lane: 'Metro A \u2192 Target' } },
+      { seriesId: 'lane-0-rtt', data: ['t', 11, 1] },
+      { seriesId: 'lane-0-events', data: { value: ['t', 92, 'e'], name: 'Loss', severity: 'medium' } },
+    ]);
+    expect(html).toContain('2027-01-09 17:04 UTC');
+    expect(html).toContain('<strong>Metro A \u2192 Target</strong>');
+    expect(html).toContain('Path P2 via &#60;b&#62;x&#60;/b&#62;');
+    expect(html).toContain('Loss 33.3%');
+    expect(html).toContain('RTT 11.0 ms');
+    expect(html).toContain('<strong>Loss</strong>, medium severity');
+  });
+
+  it('formats relative times and date ticks', () => {
+    const now = '2027-01-09T18:30:00Z';
+    expect(fmtAgo('2027-01-09T18:29:40Z', now)).toBe('just now');
+    expect(fmtAgo('2027-01-09T18:18:00Z', now)).toBe('12 min ago');
+    expect(fmtAgo('2027-01-09T14:30:00Z', now)).toBe('4.0 h ago');
+    expect(fmtAgo('2027-01-09T18:35:00Z', now)).toBe('in 5 min');
+    expect(fmtTick(Date.parse('2027-01-09T00:00:00Z'))).toBe('Jan 9');
+    expect(fmtTick(Date.parse('2027-01-09T17:30:00Z'))).toBe('17:30');
+  });
+});
+
+describe('AS_PATH Sankey', () => {
+  const data = {
+    prefix: '192.0.2.0/24',
+    from: '2027-01-09T16:48:00Z',
+    to: '2027-01-09T17:18:00Z',
+    nodes: [
+      { id: '0:64502', asn: 64502 },
+      { id: '1:64496', asn: 64496 },
+      { id: '1:64502', asn: 64502 },
+      { id: '2:64496', asn: 64496 },
+      { id: '2:64500', asn: 64500 },
+    ],
+    links: [
+      { source: '0:64502', target: '1:64496', value: 1 },
+      { source: '1:64502', target: '2:64496', value: 2 },
+      { source: '1:64496', target: '2:64500', value: 3 },
+    ],
+  } as unknown as api.AsPathsResponse;
+
+  it('merges links of the same ASN pair at different path positions', () => {
+    expect(mergeAsLinks(data)).toEqual([
+      { from: 64496, to: 64500, paths: 3 },
+      { from: 64502, to: 64496, paths: 3 },
+    ]);
+  });
+
+  it('marks the region ASN and gives an ASN one colour at every position', () => {
+    const opt = sankeyOption(data, THEMES.light, 64500) as unknown as { series: { data: { name: string; itemStyle: { color: string; borderWidth?: number } }[]; label: { formatter: (p: { name: string }) => string } }[] };
+    const nodes = new Map(opt.series[0]!.data.map((n) => [n.name, n.itemStyle]));
+    expect(nodes.get('2:64500')).toMatchObject({ color: THEMES.light.ok, borderWidth: 2 });
+    expect(nodes.get('0:64502')!.color).toBe(nodes.get('1:64502')!.color);
+    expect(opt.series[0]!.label.formatter({ name: '2:64500' })).toBe('AS64500 (region ASN)');
+  });
+});
+
+describe('incident headline', () => {
+  const inc = (eventCounts: Record<string, number>, affected: { eventTypes: string[] }[]) =>
+    ({ openedAt: '2027-01-09T17:03:00Z', summary: { eventCounts, sourcesAffected: affected, durationMinutes: 13.5 } }) as unknown as Parameters<typeof incidentHeadline>[0];
+
+  it('leads with the most visible event type and keeps acronyms', () => {
+    expect(incidentHeadline(inc({ AS_PATH_SHIFT: 4, LOSS: 1, ORIGIN_CHANGE: 1, MOAS: 1 }, [{ eventTypes: ['AS_PATH_SHIFT', 'LOSS'] }, { eventTypes: ['AS_PATH_SHIFT'] }]))).toBe(
+      'Loss from 1 source, with origin change, multiple origins and 1 more, 13.5 min',
+    );
+    expect(incidentHeadline(inc({ AS_PATH_SHIFT: 2 }, [{ eventTypes: ['AS_PATH_SHIFT'] }, { eventTypes: ['AS_PATH_SHIFT'] }]))).toBe('AS path shift from 2 sources, 13.5 min');
+  });
+
+  it('says an open incident is in progress', () => {
+    expect(incidentHeadline({ openedAt: '2027-01-09T17:03:00Z', summary: null } as unknown as Parameters<typeof incidentHeadline>[0])).toBe('In progress');
   });
 });

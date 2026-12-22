@@ -64,3 +64,23 @@ export function fmtPct(v: number | null | undefined): string {
 export function fmtMs(v: number | null | undefined): string {
   return v === null || v === undefined ? '\u2014' : `${v.toFixed(1)} ms`;
 }
+
+/** "just now", "12 min ago", "3.5 h ago" relative to `now`; "in 5 min" for a later time. */
+export function fmtAgo(iso: string | null | undefined, now: string): string {
+  if (!iso) return '\u2014';
+  const mins = (Date.parse(now) - Date.parse(iso)) / MINUTE;
+  if (Number.isNaN(mins)) return iso;
+  const abs = Math.abs(mins);
+  const span = abs < 1 ? null : abs < 120 ? `${Math.round(abs)} min` : abs < 48 * 60 ? `${(abs / 60).toFixed(1)} h` : `${Math.round(abs / 1440)} d`;
+  if (span === null) return 'just now';
+  return mins >= 0 ? `${span} ago` : `in ${span}`;
+}
+
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+/** Axis tick: "17:00", or "Jan 9" at midnight UTC so a date boundary reads as a date. */
+export function fmtTick(value: number): string {
+  const d = new Date(value);
+  if (d.getUTCHours() === 0 && d.getUTCMinutes() === 0) return `${MONTHS[d.getUTCMonth()]} ${d.getUTCDate()}`;
+  return `${pad(d.getUTCHours())}:${pad(d.getUTCMinutes())}`;
+}
