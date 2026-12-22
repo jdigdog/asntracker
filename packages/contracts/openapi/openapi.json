@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Route monitor API",
-    "version": "1.1.0",
+    "version": "1.3.0",
     "description": "Read routes and /api/admin/* for the route monitor. Every request needs a valid Cloudflare Access token; admin routes need the admin role. Generated from packages/contracts/src/api/routes.ts; do not edit by hand."
   },
   "tags": [
@@ -3456,6 +3456,48 @@
             "maximum": 9007199254740991
           },
           "collect.max_fetch_attempts": {
+            "type": "integer",
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991
+          },
+          "access.admin_emails": {
+            "default": [],
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "email",
+              "pattern": "^(?:[A-Za-z0-9_'+\\-]+\\.)*[A-Za-z0-9_'+\\-]*[A-Za-z0-9_+-]@(?:[A-Za-z0-9][A-Za-z0-9\\-]*\\.)+[A-Za-z]{2,}$"
+            }
+          },
+          "access.public_read": {
+            "default": false,
+            "type": "boolean"
+          },
+          "admin.resolver.doh_url": {
+            "default": null,
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uri"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "detect.loss.baseline_since": {
+            "default": null,
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/IsoTimestamp"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "detect.baseline.lookback_days": {
+            "default": 14,
             "type": "integer",
             "exclusiveMinimum": 0,
             "maximum": 9007199254740991

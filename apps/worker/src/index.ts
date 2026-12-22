@@ -17,6 +17,7 @@ import {
   durableHandler,
   errorResponse,
   jsonLogger,
+  namespaceClient,
   routeApi,
   runCron,
 } from './runtime';
@@ -59,9 +60,12 @@ function r2RawStore(bucket: R2Bucket): RawStore {
 
 function buildContext(env: Env, waitUntil: (p: Promise<unknown>) => void): ModuleContext {
   const repos = createRepositories(env.DB);
+  const log = jsonLogger({ environment: env.ENVIRONMENT });
   return {
     repos,
-    settings: createSettingsReader(repos.settings),
+    settings: createSettingsReader(repos.settings, (key, value, error) =>
+      log.warn('settings: invalid value replaced by default', { key, value, error }),
+    ),
     providers: createProviders(env as unknown as Record<string, unknown>),
     bus: {
       async send(message, options) {
@@ -78,8 +82,9 @@ function buildContext(env: Env, waitUntil: (p: Promise<unknown>) => void): Modul
     },
     raw: r2RawStore(env.RAW),
     clock: { now: () => new Date() },
-    log: jsonLogger({ environment: env.ENVIRONMENT }),
+    log,
     config: { environment: env.ENVIRONMENT, accessTeamDomain: env.ACCESS_TEAM_DOMAIN, accessAud: env.ACCESS_AUD },
+    durables: env.BGP_STREAM ? { streamListener: namespaceClient(env.BGP_STREAM) } : {},
     waitUntil,
   };
 }

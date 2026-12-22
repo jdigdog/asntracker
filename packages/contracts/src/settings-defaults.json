@@ -12,6 +12,11 @@
     "api.max_page_size": 500,
     "bgp.watchlist.refresh_hours": 24,
     "collect.fetch_delay_seconds": 60,
-    "collect.max_fetch_attempts": 10
+    "collect.max_fetch_attempts": 10,
+    "access.admin_emails": [],
+    "access.public_read": false,
+    "admin.resolver.doh_url": null,
+    "detect.loss.baseline_since": null,
+    "detect.baseline.lookback_days": 14
   }
 }

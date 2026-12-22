@@ -218,6 +218,56 @@ describe('detection repositories', () => {
     expect((await repos.auditLog.list({ user: 'other@example.net' })).items).toHaveLength(1);
     expect(all.items[1]!.before).toEqual({ port: 3478 });
   });
+
+  it('filters the audit log by action', async () => {
+    await repos.auditLog.append({ ...examples.exampleAudit, at: '2027-01-01T00:00:00Z', action: 'update' });
+    await repos.auditLog.append({ ...examples.exampleAudit, at: '2027-01-02T00:00:00Z', action: 'delete' });
+    await repos.auditLog.append({ ...examples.exampleAudit, at: '2027-01-03T00:00:00Z', action: 'update' });
+    const got = await repos.auditLog.list({ action: 'delete' });
+    expect(got.items.map((a) => a.at)).toEqual(['2027-01-02T00:00:00Z']);
+    // Applied before paging: the first page of one holds the match, not the newer update.
+    const page = await repos.auditLog.list({ action: 'delete' }, { limit: 1 });
+    expect(page.items.map((a) => a.at)).toEqual(['2027-01-02T00:00:00Z']);
+  });
+
+  it('gives a defaulted key its default when the row is missing', async () => {
+    const empty = createSettingsReader(createRepositories(createTestDb()).settings);
+    expect(await empty.get('detect.baseline.lookback_days')).toBe(14);
+    expect(await empty.get('admin.resolver.doh_url')).toBeNull();
+    await expect(empty.get('detect.incident.group_minutes')).rejects.toThrow(/not set/);
+  });
+
+  it('reads all settings from a D1 that predates the defaulted keys', async () => {
+    const db = createRepositories(createTestDb()).settings;
+    for (const s of await repos.settings.getAll()) {
+      if (!['access.admin_emails', 'access.public_read', 'admin.resolver.doh_url', 'detect.loss.baseline_since', 'detect.baseline.lookback_days'].includes(s.key)) {
+        await db.set(s.key, s.value, s.updatedBy, s.updatedAt);
+      }
+    }
+    const all = await createSettingsReader(db).all();
+    expect(all['access.admin_emails']).toEqual([]);
+    expect(all['admin.resolver.doh_url']).toBeNull();
+    expect(all['detect.baseline.lookback_days']).toBe(14);
+  });
+
+  it('replaces an invalid defaulted value with its default and keeps reading', async () => {
+    await repos.settings.set('detect.loss.baseline_since', 'yesterday', 'admin', NOW);
+    await repos.settings.set('access.admin_emails', 'ops@example.net', 'admin', NOW);
+    await repos.settings.set('admin.resolver.doh_url', 'http://dns.example.net/dns-query', 'admin', NOW);
+    const warned: string[] = [];
+    const reader = createSettingsReader(repos.settings, (key) => warned.push(key));
+    const all = await reader.all();
+    expect(all['detect.loss.baseline_since']).toBeNull();
+    expect(all['access.admin_emails']).toEqual([]);
+    expect(all['admin.resolver.doh_url']).toBeNull();
+    expect(all['detect.incident.group_minutes']).toBe(5);
+    expect(warned.sort()).toEqual(['access.admin_emails', 'admin.resolver.doh_url', 'detect.loss.baseline_since']);
+    const once: string[] = [];
+    const fresh = createSettingsReader(repos.settings, (key) => once.push(key));
+    expect(await fresh.get('detect.loss.baseline_since')).toBeNull();
+    expect(await fresh.get('detect.loss.baseline_since')).toBeNull();
+    expect(once).toEqual(['detect.loss.baseline_since']);
+  });
 });
 
 describe('generic resource store', () => {

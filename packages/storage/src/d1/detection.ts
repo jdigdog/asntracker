@@ -340,6 +340,7 @@ export class D1AuditLogRepository implements AuditLogRepository {
     const w = where([
       filter.user !== undefined ? cond('user = ?', filter.user) : cond(''),
       filter.resource !== undefined ? cond('resource = ?', filter.resource) : cond(''),
+      filter.action !== undefined ? cond('action = ?', filter.action) : cond(''),
       filter.range ? cond('at >= ? AND at <= ?', filter.range.from, filter.range.to) : cond(''),
       keysetClause(page, 'at', 'id', 'desc'),
     ]);

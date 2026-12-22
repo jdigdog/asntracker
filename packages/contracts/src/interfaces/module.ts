@@ -46,6 +46,11 @@ export interface ModuleContext {
   clock: Clock;
   log: Logger;
   config: RuntimeConfig;
+  /**
+   * Clients for the worker's Durable Object slots, keyed by slot. A slot is absent when the
+   * deployment has no binding for it (for example in unit tests).
+   */
+  durables?: Partial<Record<DurableSlot, DurableClient>>;
   /** Extend the invocation's lifetime for background work. */
   waitUntil(promise: Promise<unknown>): void;
 }
@@ -61,6 +66,14 @@ export interface DurableState {
     setAlarm(scheduledTime: number | Date): Promise<void>;
     deleteAlarm(): Promise<void>;
   };
+}
+
+/**
+ * Client for one Durable Object slot. `name` picks the object instance (the same name always
+ * reaches the same object); the request is delivered to the slot's `fetch` handler.
+ */
+export interface DurableClient {
+  fetch(name: string, request: Request): Promise<Response>;
 }
 
 /** Behaviour of a Durable Object class exported by the worker and implemented by a module. */

@@ -2,6 +2,7 @@ import {
   MESSAGE_TYPES,
   messageTypeForQueue,
   parseMessage,
+  type DurableClient,
   type DurableSlot,
   type DurableState,
   type Logger,
@@ -125,6 +126,17 @@ export function durableHandler(modules: readonly WorkerModule[], slot: DurableSl
   const owners = modules.filter((m) => m.durable?.[slot]);
   if (owners.length > 1) throw new Error(`durable slot ${slot} claimed by ${owners.map((m) => m.name).join(', ')}`);
   return owners[0]?.durable?.[slot] ?? null;
+}
+
+/** Minimal view of a DurableObjectNamespace. */
+export interface DurableNamespaceLike {
+  idFromName(name: string): unknown;
+  get(id: never): { fetch(request: Request): Promise<Response> };
+}
+
+/** One Durable Object instance per name; the request goes to that instance's fetch. */
+export function namespaceClient(ns: DurableNamespaceLike): DurableClient {
+  return { fetch: (name, request) => ns.get(ns.idFromName(name) as never).fetch(request) };
 }
 
 export function adaptDurableState(state: {
