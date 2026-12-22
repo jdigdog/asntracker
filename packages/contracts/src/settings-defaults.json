@@ -22,6 +22,13 @@
     "enrich.campaign_range_max_age_minutes": 5,
     "enrich.lookup.origins_per_5min": 200,
     "enrich.lookup.names_per_5min": 100,
-    "detect.baseline.min_enriched_samples": 48
+    "detect.baseline.min_enriched_samples": 48,
+    "ai.narrator.timeout_seconds": 30,
+    "ai.narrator.max_tokens": 256,
+    "ai.narrator.temperature": 0.2,
+    "ai.narrator.attempts": 2,
+    "ai.narrator.max_chars": 700,
+    "ai.report.wait_hours": 24,
+    "ai.report.check_days": 14
   }
 }

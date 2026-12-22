@@ -32,6 +32,19 @@ export const SettingsSchema = z
     'budget.globalping.hourly_cap': positiveInt,
     'ai.narrator.model': z.string().min(1),
     'ai.narrator.enabled': z.boolean(),
+    // 1.6.0: narration and report tuning.
+    /** Seconds to wait for one model reply. */
+    'ai.narrator.timeout_seconds': positiveInt.default(30),
+    'ai.narrator.max_tokens': positiveInt.default(256),
+    'ai.narrator.temperature': z.number().min(0).max(2).default(0.2),
+    /** Model calls per incident before the template sentence is stored. */
+    'ai.narrator.attempts': positiveInt.default(2),
+    /** Longest narrative accepted, in characters. */
+    'ai.narrator.max_chars': positiveInt.default(700),
+    /** Hours after settle end to wait for open incidents before writing an incomplete draft. */
+    'ai.report.wait_hours': z.number().min(0).default(24),
+    /** Days after settle end the report job keeps checking a region for its draft. */
+    'ai.report.check_days': positiveInt.default(14),
     'api.max_range_hours': positive,
     'api.max_page_size': positiveInt,
     'collect.fetch_delay_seconds': positiveInt,

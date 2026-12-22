@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Route monitor API",
-    "version": "1.5.0",
+    "version": "1.6.0",
     "description": "Read routes and /api/admin/* for the route monitor. Every request needs a valid Cloudflare Access token; admin routes need the admin role. Generated from packages/contracts/src/api/routes.ts; do not edit by hand."
   },
   "tags": [
@@ -2778,6 +2778,145 @@
           "settle"
         ]
       },
+      "ReportDraft": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "type": "string",
+            "const": "report"
+          },
+          "version": {
+            "type": "number",
+            "const": 1
+          },
+          "status": {
+            "$ref": "#/components/schemas/ReportDraftStatus"
+          },
+          "approvedBy": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "approvedAt": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/IsoTimestamp"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "regionId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "campaignId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "windowEnd": {
+            "$ref": "#/components/schemas/IsoTimestamp"
+          },
+          "generatedAt": {
+            "$ref": "#/components/schemas/IsoTimestamp"
+          },
+          "templateVersion": {
+            "type": "string",
+            "minLength": 1
+          },
+          "complete": {
+            "type": "boolean"
+          },
+          "input": {
+            "$ref": "#/components/schemas/__shared#/components/schemas/schema0"
+          },
+          "sections": {
+            "type": "object",
+            "properties": {
+              "summary": {
+                "type": "string"
+              },
+              "timeline": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "at": {
+                      "$ref": "#/components/schemas/IsoTimestamp"
+                    },
+                    "text": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "at",
+                    "text"
+                  ]
+                }
+              },
+              "impactBySource": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/AffectedSource"
+                }
+              },
+              "openQuestions": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            },
+            "required": [
+              "summary",
+              "timeline",
+              "impactBySource",
+              "openQuestions"
+            ]
+          },
+          "markdown": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "version",
+          "status",
+          "approvedBy",
+          "approvedAt",
+          "regionId",
+          "campaignId",
+          "windowEnd",
+          "generatedAt",
+          "templateVersion",
+          "complete",
+          "input",
+          "sections",
+          "markdown"
+        ]
+      },
+      "ReportDraftResponse": {
+        "type": "object",
+        "properties": {
+          "draft": {
+            "$ref": "#/components/schemas/ReportDraft"
+          }
+        },
+        "required": [
+          "draft"
+        ]
+      },
+      "ReportDraftStatus": {
+        "type": "string",
+        "enum": [
+          "draft",
+          "approved"
+        ]
+      },
       "ReportResponse": {
         "type": "object",
         "properties": {
@@ -3503,6 +3642,47 @@
           },
           "ai.narrator.enabled": {
             "type": "boolean"
+          },
+          "ai.narrator.timeout_seconds": {
+            "default": 30,
+            "type": "integer",
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991
+          },
+          "ai.narrator.max_tokens": {
+            "default": 256,
+            "type": "integer",
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991
+          },
+          "ai.narrator.temperature": {
+            "default": 0.2,
+            "type": "number",
+            "minimum": 0,
+            "maximum": 2
+          },
+          "ai.narrator.attempts": {
+            "default": 2,
+            "type": "integer",
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991
+          },
+          "ai.narrator.max_chars": {
+            "default": 700,
+            "type": "integer",
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991
+          },
+          "ai.report.wait_hours": {
+            "default": 24,
+            "type": "number",
+            "minimum": 0
+          },
+          "ai.report.check_days": {
+            "default": 14,
+            "type": "integer",
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991
           },
           "api.max_range_hours": {
             "type": "number",
@@ -6315,6 +6495,107 @@
         }
       }
     },
+    "/api/regions/{regionId}/report/draft": {
+      "get": {
+        "operationId": "getRegionReportDraft",
+        "summary": "The post-window report draft for the region's current window. 404 until the ai module has written it.",
+        "tags": [
+          "read"
+        ],
+        "security": [
+          {
+            "cloudflareAccess": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "regionId",
+            "in": "path",
+            "required": true,
+            "description": "Region id.",
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 200
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Report draft.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReportDraftResponse"
+                },
+                "example": {
+                  "draft": {
+                    "kind": "report",
+                    "version": 1,
+                    "status": "draft",
+                    "approvedBy": null,
+                    "approvedAt": null,
+                    "regionId": "campaign-example:zz-test-1",
+                    "campaignId": "campaign-example",
+                    "windowEnd": "2027-01-09T19:00:00Z",
+                    "generatedAt": "2027-01-10T19:00:00Z",
+                    "templateVersion": "report-v1",
+                    "complete": true,
+                    "input": {
+                      "regionId": "campaign-example:zz-test-1"
+                    },
+                    "sections": {
+                      "summary": "The region moved to its new origin with no impact observed.",
+                      "timeline": [
+                        {
+                          "at": "2027-01-09T17:03:00Z",
+                          "text": "Origin changed for 192.0.2.0/24."
+                        }
+                      ],
+                      "impactBySource": [],
+                      "openQuestions": []
+                    },
+                    "markdown": "# Post-window report\n\n## Summary\n\nThe region moved to its new origin with no impact observed.\n"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No valid Access token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "example": {
+                  "error": {
+                    "code": "unauthenticated",
+                    "message": "missing or invalid Access token"
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such resource.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "example": {
+                  "error": {
+                    "code": "not_found",
+                    "message": "not found"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/admin/_modules": {
       "get": {
         "operationId": "listAdminModules",
@@ -6462,6 +6743,124 @@
                   "error": {
                     "code": "forbidden",
                     "message": "admin role required"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/admin/report-drafts/{regionId}/approve": {
+      "post": {
+        "operationId": "approveReportDraft",
+        "summary": "Approve the region's current report draft. Sets status, approvedBy (the caller) and approvedAt; audited. Approving twice is a no-op.",
+        "tags": [
+          "admin"
+        ],
+        "security": [
+          {
+            "cloudflareAccess": []
+          }
+        ],
+        "x-required-role": "admin",
+        "parameters": [
+          {
+            "name": "regionId",
+            "in": "path",
+            "required": true,
+            "description": "Region id.",
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 200
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The approved draft.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReportDraftResponse"
+                },
+                "example": {
+                  "draft": {
+                    "kind": "report",
+                    "version": 1,
+                    "status": "approved",
+                    "approvedBy": "admin@example.net",
+                    "approvedAt": "2027-01-11T09:00:00Z",
+                    "regionId": "campaign-example:zz-test-1",
+                    "campaignId": "campaign-example",
+                    "windowEnd": "2027-01-09T19:00:00Z",
+                    "generatedAt": "2027-01-10T19:00:00Z",
+                    "templateVersion": "report-v1",
+                    "complete": true,
+                    "input": {
+                      "regionId": "campaign-example:zz-test-1"
+                    },
+                    "sections": {
+                      "summary": "The region moved to its new origin with no impact observed.",
+                      "timeline": [
+                        {
+                          "at": "2027-01-09T17:03:00Z",
+                          "text": "Origin changed for 192.0.2.0/24."
+                        }
+                      ],
+                      "impactBySource": [],
+                      "openQuestions": []
+                    },
+                    "markdown": "# Post-window report\n\n## Summary\n\nThe region moved to its new origin with no impact observed.\n"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No valid Access token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "example": {
+                  "error": {
+                    "code": "unauthenticated",
+                    "message": "missing or invalid Access token"
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Caller lacks the admin role.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "example": {
+                  "error": {
+                    "code": "forbidden",
+                    "message": "admin role required"
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such resource.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "example": {
+                  "error": {
+                    "code": "not_found",
+                    "message": "not found"
                   }
                 }
               }

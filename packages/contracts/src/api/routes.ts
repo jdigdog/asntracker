@@ -231,10 +231,26 @@ export const ROUTES: RouteSpec[] = [
     },
   },
 
+  {
+    method: 'get', path: '/api/regions/{regionId}/report/draft', operationId: 'getRegionReportDraft',
+    summary: "The post-window report draft for the region's current window. 404 until the ai module has written it.", admin: false,
+    params: [path('regionId', 'Region id.')],
+    responses: { 200: ok('Report draft.', S.ReportDraftResponse, { draft: ex.exampleReportDraft }), 401: E401, 404: E404 },
+  },
+
   /* ----- admin routes ----- */
   {
     method: 'get', path: '/api/admin/_modules', operationId: 'listAdminModules', summary: 'Registered admin resources and their field schemas.', admin: true, params: [],
     responses: { 200: ok('Resource definitions.', S.ModulesResponse, { modules: [ex.exampleTargetsResource] }), 401: E401, 403: E403 },
+  },
+  {
+    method: 'post', path: '/api/admin/report-drafts/{regionId}/approve', operationId: 'approveReportDraft',
+    summary: "Approve the region's current report draft. Sets status, approvedBy (the caller) and approvedAt; audited. Approving twice is a no-op.", admin: true,
+    params: [path('regionId', 'Region id.')],
+    responses: {
+      200: ok('The approved draft.', S.ReportDraftResponse, { draft: { ...ex.exampleReportDraft, status: 'approved', approvedBy: 'admin@example.net', approvedAt: '2027-01-11T09:00:00Z' } }),
+      401: E401, 403: E403, 404: E404,
+    },
   },
   {
     method: 'get', path: '/api/admin/targets', operationId: 'listTargets', summary: 'List targets.', admin: true,

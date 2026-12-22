@@ -3,6 +3,23 @@
 Every change to `packages/contracts` is recorded here. Breaking changes bump the major
 version, and queue message schema changes bump `MESSAGE_VERSION`.
 
+## 1.6.0 (Phase 3: report drafts, narrator tuning)
+
+Additive except `NarrationRequest.promptVersion`, now `NarrationPromptVersion`.
+
+- `ReportDraft` (`domain/report.ts`) and `reportDraftKey(regionId, windowEnd)`: the ai module
+  writes the draft to the raw store at that key; the api module serves it at
+  `GET /api/regions/{regionId}/report/draft`; the admin module approves it at
+  `POST /api/admin/report-drafts/{regionId}/approve` (caller from the Access check, audited).
+  Draft text is plain text; renderers escape it. `markdown` has no approval status line.
+  (ai requests 2 and 3; a D1 table can replace the raw store later.)
+- `NARRATION_PROMPT_VERSIONS` / `NarrationPromptVersion` (ai request 5).
+- Settings keys `ai.narrator.timeout_seconds` (30), `ai.narrator.max_tokens` (256),
+  `ai.narrator.temperature` (0.2), `ai.narrator.attempts` (2), `ai.narrator.max_chars` (700),
+  `ai.report.wait_hours` (24) and `ai.report.check_days` (14).
+- Deferred: `narrateReport` (reports stay template-built in V1), a `report_drafts` table, a
+  `narrativeStatus` filter and narrative trace key, a shared `reportFacts` helper.
+
 ## 1.5.0 (Phase 3: ASN directory, mesh region-ASN flag)
 
 Additive for consumers; the api module must fill the new mesh field.

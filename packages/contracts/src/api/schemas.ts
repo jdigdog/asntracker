@@ -9,6 +9,7 @@ import { Event } from '../domain/event';
 import { AffectedSource, Incident } from '../domain/incident';
 import { Path } from '../domain/path';
 import { Region } from '../domain/region';
+import { ReportDraft } from '../domain/report';
 import { Sample } from '../domain/sample';
 import { Setting } from '../domain/settings';
 import { Source } from '../domain/source';
@@ -174,6 +175,9 @@ export const IncidentDetailResponse = z
   .object({ incident: Incident, events: z.array(Event) })
   .meta({ id: 'IncidentDetailResponse' });
 export type IncidentDetailResponse = z.infer<typeof IncidentDetailResponse>;
+
+export const ReportDraftResponse = z.object({ draft: ReportDraft }).meta({ id: 'ReportDraftResponse' });
+export type ReportDraftResponse = z.infer<typeof ReportDraftResponse>;
 
 export const ReportResponse = z
   .object({

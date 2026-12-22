@@ -5,6 +5,7 @@ import type { Event } from '../domain/event';
 import type { Incident, IncidentSummary } from '../domain/incident';
 import type { Path } from '../domain/path';
 import type { Region } from '../domain/region';
+import type { ReportDraft } from '../domain/report';
 import type { Sample } from '../domain/sample';
 import type { Setting } from '../domain/settings';
 import type { Source } from '../domain/source';
@@ -211,4 +212,26 @@ export const exampleTargetsResource: ResourceDefinition = {
   sort: { field: 'host', direction: 'asc' },
   exportLimit: 10000,
   actions: ['test'],
+};
+
+export const exampleReportDraft: ReportDraft = {
+  kind: 'report',
+  version: 1,
+  status: 'draft',
+  approvedBy: null,
+  approvedAt: null,
+  regionId: exampleRegion.id,
+  campaignId: exampleCampaign.id,
+  windowEnd: exampleRegion.windowEnd,
+  generatedAt: '2027-01-10T19:00:00Z',
+  templateVersion: 'report-v1',
+  complete: true,
+  input: { regionId: exampleRegion.id },
+  sections: {
+    summary: 'The region moved to its new origin with no impact observed.',
+    timeline: [{ at: '2027-01-09T17:03:00Z', text: 'Origin changed for 192.0.2.0/24.' }],
+    impactBySource: [],
+    openQuestions: [],
+  },
+  markdown: '# Post-window report\n\n## Summary\n\nThe region moved to its new origin with no impact observed.\n',
 };
