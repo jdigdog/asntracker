@@ -97,13 +97,17 @@ export function me(r: ReadCtx): api.MeResponse {
   return { user: r.identity.user, role: r.identity.role };
 }
 
+/** Campaign notes are internal remarks from the seed: readers without a login get none. */
+const shownCampaign = <C extends { notes: string[] }>(r: ReadCtx, c: C): C => (r.identity.authenticated ? c : { ...c, notes: [] });
+
 export async function listCampaigns(r: ReadCtx): Promise<api.CampaignListResponse> {
-  return { items: await r.ctx.repos.campaigns.list() };
+  return { items: (await r.ctx.repos.campaigns.list()).map((c) => shownCampaign(r, c)) };
 }
 
 export async function getCampaign(r: ReadCtx): Promise<api.CampaignDetailResponse> {
-  const campaign = await r.ctx.repos.campaigns.get(str(r.params.campaignId));
-  if (!campaign) throw notFound('no such campaign');
+  const found = await r.ctx.repos.campaigns.get(str(r.params.campaignId));
+  if (!found) throw notFound('no such campaign');
+  const campaign = shownCampaign(r, found);
   return { campaign, regions: await r.ctx.repos.regions.listByCampaign(campaign.id) };
 }
 
@@ -142,19 +146,33 @@ async function mapBounded<T, R>(items: readonly T[], limit: number, fn: (item: T
 export const ASN_NAME_QUOTA_KEY = 'api.asn_names';
 export const QUOTA_WINDOW_MS = 5 * MINUTE;
 
+/**
+ * Start of the window this isolate last saw spent. Until the window rolls, misses skip D1, so
+ * requests for uncached ASNs cannot drive D1 writes once the quota is gone.
+ */
+let spentWindow = Number.NEGATIVE_INFINITY;
+
+/** Tests only: forget the isolate's spent marker. */
+export function resetNameQuotaMarker() {
+  spentWindow = Number.NEGATIVE_INFINITY;
+}
+
 /** Units granted from the shared 5-minute quota; 0 when it is spent or cannot be read. */
 async function takeNameQuota(r: ReadCtx, want: number): Promise<number> {
   const { ctx } = r;
   const now = ctx.clock.now().getTime();
   const start = Math.floor(now / QUOTA_WINDOW_MS) * QUOTA_WINDOW_MS;
+  if (start === spentWindow) return 0;
   try {
-    return await ctx.repos.lookupQuotas.take(
+    const granted = await ctx.repos.lookupQuotas.take(
       ASN_NAME_QUOTA_KEY,
       new Date(start).toISOString(),
       want,
       r.settings.get('api.asn_names.lookups_per_5min'),
       new Date(start - DAY).toISOString(),
     );
+    if (granted < want) spentWindow = start;
+    return granted;
   } catch (e) {
     if (e instanceof HttpError) throw e;
     ctx.log.warn('asn name quota unavailable', { module: 'api', error: String(e) });
@@ -667,6 +685,8 @@ export async function reportDraft(r: ReadCtx): Promise<api.ReportDraftResponse> 
     throw new HttpError(500, 'internal', 'stored report draft is invalid');
   }
   // Readers without a login see a draft only once an admin has approved it.
-  if (!r.identity.authenticated && parsed.data.status !== 'approved') throw notFound('no report draft for this region yet');
-  return { draft: parsed.data };
+  // and without the approving admin's address.
+  if (r.identity.authenticated) return { draft: parsed.data };
+  if (parsed.data.status !== 'approved') throw notFound('no report draft for this region yet');
+  return { draft: { ...parsed.data, approvedBy: parsed.data.approvedBy === null ? null : 'admin' } };
 }

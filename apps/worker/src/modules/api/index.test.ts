@@ -2,10 +2,10 @@ import { LookupFailedError, MODULE_NAMES, examples, reportDraftKey, type AsnName
 import { WINDOW_SCENARIO, loadJson } from '@routemon/contracts/fixtures';
 import { captureLogger, createTestContext, createTestDb, fixedClock } from '@routemon/contracts/testing';
 import { createRepositories, createSettingsReader, loadSeed } from '@routemon/storage';
-import { beforeAll, describe, expect, it } from 'vitest';
+import { beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { ADMIN_EMAILS_KEY, PUBLIC_READ_KEY } from './access';
 import { READ_ROUTES, createApiModule, module } from './index';
-import { ASN_NAMES, CAPS } from './reads';
+import { ASN_NAMES, CAPS, resetNameQuotaMarker } from './reads';
 import {
   ADMIN,
   AUD,
@@ -430,7 +430,21 @@ describe('Access check', () => {
     expect((await h.get(path, h.viewer)).status).toBe(200);
     const approved = { ...draft, status: 'approved', approvedBy: ADMIN, approvedAt: NOW };
     await h.ctx.raw.put(reportDraftKey(region.id, region.windowEnd), JSON.stringify(approved));
-    expect((await h.get(path, null)).body).toEqual({ draft: approved });
+    const anon = await h.get(path, null);
+    expect(anon.body).toEqual({ draft: { ...approved, approvedBy: 'admin' } });
+    expect(JSON.stringify(anon.body)).not.toContain(ADMIN);
+    expect((await h.get(path, h.viewer)).body).toEqual({ draft: approved });
+  });
+
+  it('hides campaign notes from anonymous readers', async () => {
+    const h = await harness();
+    await h.ctx.repos.settings.set(PUBLIC_READ_KEY, true, 'test', NOW);
+    const campaign = (await h.ctx.repos.campaigns.get(h.ids.campaignId))!;
+    await h.ctx.repos.campaigns.upsert({ ...campaign, notes: ['internal: inferred, confirm'] });
+    const detail = `/api/campaigns/${encodeURIComponent(campaign.id)}`;
+    expect((await h.get('/api/campaigns', null)).body.items.every((c: { notes: string[] }) => c.notes.length === 0)).toBe(true);
+    expect((await h.get(detail, null)).body.campaign.notes).toEqual([]);
+    expect((await h.get(detail, h.viewer)).body.campaign.notes).toEqual(['internal: inferred, confirm']);
   });
 
   it('hides admin notes and override reasons from anonymous readers of the mesh', async () => {
@@ -502,6 +516,7 @@ describe('D1 query budget', () => {
 });
 
 describe('ASN directory', () => {
+  beforeEach(() => resetNameQuotaMarker());
   const path = (h: Harness, asns: string) => `/api/asns${q({ campaignId: h.ids.campaignId, asns })}`;
 
   /** A name lookup that answers from a cache map, spends the budget on misses, and records calls. */
@@ -652,6 +667,10 @@ describe('ASN directory', () => {
     expect(named((await call(other, h.ctx, 'GET', path(h, batch(20000)), { token: h.viewer })).body)).toBe(30 - ASN_NAMES.networkLookups);
     expect(named((await h.get(path(h, batch(30000)))).body)).toBe(0);
     expect(f.stats().networkLookups).toBe(30);
+    // Once this isolate has seen the window spent, misses skip D1 until it rolls.
+    h.db.reset();
+    await h.get(path(h, batch(35000)));
+    expect(h.db.count).toBeLessThanOrEqual(4);
     // Names already fetched still answer from the cache while the quota is spent.
     const cachedNames = fakeNames({ cached: { 10000: 'KNOWN' } });
     withNames(h, cachedNames.lookup);
