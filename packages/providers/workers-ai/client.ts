@@ -1,9 +1,12 @@
 import type { Narration, NarrationRequest, Narrator } from '@routemon/contracts';
 import { buildMessages, type ChatMessage } from './prompt';
 
-/** The part of the Workers AI binding this adapter uses. */
+/**
+ * The part of the Workers AI binding this adapter uses. The binding's third argument
+ * (AiOptions) accepts an AbortSignal, which cancels the call on timeout.
+ */
 export interface AiBinding {
-  run(model: string, inputs: { messages: ChatMessage[]; max_tokens?: number; temperature?: number }): Promise<unknown>;
+  run(model: string, inputs: { messages: ChatMessage[]; max_tokens?: number; temperature?: number }, options?: { signal?: AbortSignal }): Promise<unknown>;
 }
 
 export interface WorkersAiOptions {
@@ -61,13 +64,22 @@ export class WorkersAiNarrator implements Narrator {
 
   async narrate(request: NarrationRequest): Promise<Narration> {
     const messages = buildMessages(request.summary, request.promptVersion);
+    // On timeout the signal aborts the binding call, so no model call outlives the timeout;
+    // the race still rejects in case a binding ignores the signal.
+    const controller = new AbortController();
     let timer: ReturnType<typeof setTimeout> | undefined;
     const timeout = new Promise<never>((_, reject) => {
-      timer = setTimeout(() => reject(new NarratorError(`model call timed out after ${this.timeoutMs} ms`)), this.timeoutMs);
+      timer = setTimeout(() => {
+        controller.abort();
+        reject(new NarratorError(`model call timed out after ${this.timeoutMs} ms`));
+      }, this.timeoutMs);
     });
     let reply: unknown;
     try {
-      reply = await Promise.race([this.ai.run(request.model, { messages, max_tokens: this.maxTokens, temperature: this.temperature }), timeout]);
+      reply = await Promise.race([
+        this.ai.run(request.model, { messages, max_tokens: this.maxTokens, temperature: this.temperature }, { signal: controller.signal }),
+        timeout,
+      ]);
     } catch (e) {
       if (e instanceof NarratorError) throw e;
       throw new NarratorError(`model call failed: ${String(e)}`, e);

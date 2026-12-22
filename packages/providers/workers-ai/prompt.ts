@@ -1,4 +1,4 @@
-import type { IncidentSummary } from '@routemon/contracts';
+import type { IncidentSummary, NarrationPromptVersion } from '@routemon/contracts';
 
 /**
  * Narration prompts, keyed by version. A version is never edited once used: change the text
@@ -22,8 +22,8 @@ const INCIDENT_V1_SYSTEM = [
   '7. Do not mention ids (incidentId, campaignId, anchorEventId, sourceId).',
 ].join('\n');
 
-/** Prompt versions this provider can render. */
-export const PROMPTS: Record<string, (summary: IncidentSummary) => ChatMessage[]> = {
+/** Prompt versions this provider can render: every version the contract lists. */
+export const PROMPTS: Record<NarrationPromptVersion, (summary: IncidentSummary) => ChatMessage[]> = {
   'incident-v1': (summary) => [
     { role: 'system', content: INCIDENT_V1_SYSTEM },
     { role: 'user', content: `Incident summary JSON:\n${JSON.stringify(summary)}` },
@@ -37,8 +37,9 @@ export class UnknownPromptVersionError extends Error {
   }
 }
 
-export function buildMessages(summary: IncidentSummary, promptVersion: string): ChatMessage[] {
-  const build = PROMPTS[promptVersion];
+/** Refuses at run time a version outside the contract list (requests can come from JSON). */
+export function buildMessages(summary: IncidentSummary, promptVersion: NarrationPromptVersion): ChatMessage[] {
+  const build = Object.hasOwn(PROMPTS, promptVersion) ? PROMPTS[promptVersion] : undefined;
   if (!build) throw new UnknownPromptVersionError(promptVersion);
   return build(summary);
 }

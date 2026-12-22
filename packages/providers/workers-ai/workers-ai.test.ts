@@ -1,9 +1,9 @@
 import { readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
-import { IncidentSummary, type NarrationRequest } from '@routemon/contracts';
+import { IncidentSummary, NARRATION_PROMPT_VERSIONS, type NarrationPromptVersion, type NarrationRequest } from '@routemon/contracts';
 import { loadJson } from '@routemon/contracts/fixtures';
 import { describe, expect, it } from 'vitest';
-import { NarratorError, UnknownPromptVersionError, WorkersAiNarrator, buildMessages, cleanText, create, replyText, type AiBinding } from './index';
+import { NarratorError, PROMPTS, UnknownPromptVersionError, WorkersAiNarrator, buildMessages, cleanText, create, replyText, type AiBinding } from './index';
 
 interface ReplyFixture {
   synthetic: boolean;
@@ -28,10 +28,10 @@ function summaryOf(ref: string | IncidentSummary): IncidentSummary {
 }
 
 class FakeAi implements AiBinding {
-  readonly calls: { model: string; inputs: Parameters<AiBinding['run']>[1] }[] = [];
+  readonly calls: { model: string; inputs: Parameters<AiBinding['run']>[1]; options: Parameters<AiBinding['run']>[2] }[] = [];
   constructor(private readonly reply: () => Promise<unknown>) {}
-  run(model: string, inputs: Parameters<AiBinding['run']>[1]) {
-    this.calls.push({ model, inputs });
+  run(model: string, inputs: Parameters<AiBinding['run']>[1], options?: Parameters<AiBinding['run']>[2]) {
+    this.calls.push({ model, inputs, options });
     return this.reply();
   }
 }
@@ -53,7 +53,9 @@ describe('narrator fixtures', () => {
       const f = load(name);
       const ai = new FakeAi(async () => f.response);
       const narrator = new WorkersAiNarrator(ai);
-      const request: NarrationRequest = { summary: summaryOf(f.context.summary), promptVersion: f.context.promptVersion, model: f.context.model };
+      expect(NARRATION_PROMPT_VERSIONS as readonly string[]).toContain(f.context.promptVersion);
+      const promptVersion = f.context.promptVersion as NarrationPromptVersion;
+      const request: NarrationRequest = { summary: summaryOf(f.context.summary), promptVersion, model: f.context.model };
       if ('error' in f.expected) {
         await expect(narrator.narrate(request)).rejects.toBeInstanceOf(NarratorError);
       } else {
@@ -81,11 +83,18 @@ describe('WorkersAiNarrator', () => {
     expect(call.inputs.messages[0]!.content).toMatch(/UTC/);
   });
 
+  it('implements every prompt version the contract lists', () => {
+    expect(Object.keys(PROMPTS).sort()).toEqual([...NARRATION_PROMPT_VERSIONS].sort());
+  });
+
   it('refuses an unknown prompt version without calling the model', async () => {
     const ai = new FakeAi(async () => ({ response: 'ok' }));
-    await expect(new WorkersAiNarrator(ai).narrate({ summary, promptVersion: 'nope', model: 'm' })).rejects.toBeInstanceOf(UnknownPromptVersionError);
+    // A request parsed from JSON can carry a version outside the contract type.
+    const nope = 'nope' as NarrationPromptVersion;
+    await expect(new WorkersAiNarrator(ai).narrate({ summary, promptVersion: nope, model: 'm' })).rejects.toBeInstanceOf(UnknownPromptVersionError);
     expect(ai.calls).toHaveLength(0);
-    expect(() => buildMessages(summary, 'nope')).toThrow(UnknownPromptVersionError);
+    expect(() => buildMessages(summary, nope)).toThrow(UnknownPromptVersionError);
+    expect(() => buildMessages(summary, 'toString' as NarrationPromptVersion)).toThrow(UnknownPromptVersionError);
   });
 
   it('wraps a failing binding in NarratorError', async () => {
@@ -95,9 +104,16 @@ describe('WorkersAiNarrator', () => {
     await expect(new WorkersAiNarrator(ai).narrate({ summary, promptVersion: 'incident-v1', model: 'm' })).rejects.toThrow(/capacity exceeded/);
   });
 
-  it('times out a call that never answers', async () => {
+  it('times out a call that never answers and aborts it', async () => {
     const ai = new FakeAi(() => new Promise(() => {}));
     await expect(new WorkersAiNarrator(ai, { timeoutMs: 5 }).narrate({ summary, promptVersion: 'incident-v1', model: 'm' })).rejects.toThrow(/timed out/);
+    expect(ai.calls[0]!.options?.signal?.aborted).toBe(true);
+  });
+
+  it('does not abort a call that answers in time', async () => {
+    const ai = new FakeAi(async () => ({ response: 'ok' }));
+    await new WorkersAiNarrator(ai).narrate({ summary, promptVersion: 'incident-v1', model: 'm' });
+    expect(ai.calls[0]!.options?.signal?.aborted).toBe(false);
   });
 
   it('reads both reply shapes and cleans labels and quotes', () => {
