@@ -12,8 +12,9 @@ interface Memo {
   sources: Map<string, Promise<Source[]>>;
   watched: Map<string, Promise<WatchedPrefix[]>>;
   states: Map<string, Promise<BgpState | null>>;
-  enrichers: Map<string, Promise<unknown>>;
-  budget: LookupBudget | null;
+  /** Values of perBatch, per slot. Each inner map only holds values built for its slot. */
+  slots: Map<object, Map<string, Promise<unknown>>>;
+  budgets: Map<LookupKind, LookupBudget>;
   logged: Map<string, number>;
 }
 
@@ -22,7 +23,7 @@ const memos = new WeakMap<ModuleContext, Memo>();
 function memoOf(ctx: ModuleContext): Memo {
   let m = memos.get(ctx);
   if (!m) {
-    m = { targets: new Map(), regions: new Map(), sources: new Map(), watched: new Map(), states: new Map(), enrichers: new Map(), budget: null, logged: new Map() };
+    m = { targets: new Map(), regions: new Map(), sources: new Map(), watched: new Map(), states: new Map(), slots: new Map(), budgets: new Map(), logged: new Map() };
     memos.set(ctx, m);
   }
   return m;
@@ -55,15 +56,45 @@ export const watchedOf = (ctx: ModuleContext, campaignId: string) =>
 export const latestStateOf = (ctx: ModuleContext, prefix: string, at: string) =>
   once(memoOf(ctx).states, `${prefix}@${at}`, () => ctx.repos.bgpStates.latest(prefix, at));
 
-/** One value per batch and key, built on first use; a rejected build is dropped. */
-export const perBatch = <V>(ctx: ModuleContext, key: string, build: () => Promise<V>): Promise<V> =>
-  once(memoOf(ctx).enrichers as Map<string, Promise<V>>, key, build);
+/**
+ * A typed namespace for perBatch values. Declare one per kind of value at module scope; the slot
+ * carries the value type, so every value stored under it has that type.
+ */
+export interface BatchSlot<V> {
+  readonly name: string;
+  /** Type marker only (never set): makes BatchSlot<A> and BatchSlot<B> distinct types. */
+  readonly __value?: (v: V) => V;
+}
 
-/** The batch's network lookup budget, created on first use with `max` lookups. */
-export function lookupBudgetOf(ctx: ModuleContext, max: number): LookupBudget {
-  const m = memoOf(ctx);
-  m.budget ??= { remaining: max };
-  return m.budget;
+export const batchSlot = <V>(name: string): BatchSlot<V> => ({ name });
+
+/** One value per batch, slot and key, built on first use; a rejected build is dropped. */
+export function perBatch<V>(ctx: ModuleContext, slot: BatchSlot<V>, key: string, build: () => Promise<V>): Promise<V> {
+  const slots = memoOf(ctx).slots;
+  let values = slots.get(slot);
+  if (!values) {
+    values = new Map();
+    slots.set(slot, values);
+  }
+  // Sound: this map is only ever written here, by builds for `slot`, which return V.
+  return once(values as Map<string, Promise<V>>, key, build);
+}
+
+/**
+ * Origin and name lookups have separate budgets, so name lookups (annotations) can never spend
+ * what origin lookups (path identity) need.
+ */
+export type LookupKind = 'origins' | 'names';
+
+/** The batch's network lookup budget of one kind, created on first use with `max` lookups. */
+export function lookupBudgetOf(ctx: ModuleContext, kind: LookupKind, max: number): LookupBudget {
+  const budgets = memoOf(ctx).budgets;
+  let b = budgets.get(kind);
+  if (!b) {
+    b = { remaining: max };
+    budgets.set(kind, b);
+  }
+  return b;
 }
 
 /** True for the first `limit` calls per kind in a batch: bounds repetitive log lines. */

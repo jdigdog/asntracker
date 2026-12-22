@@ -44,8 +44,11 @@ export class BoundedCache<K, V> {
 export interface EnricherOptions {
   /** Entries kept per cache (origins and names). */
   cacheSize?: number;
-  /** Network lookup budget shared by every lookup this enricher makes. */
-  budget?: LookupBudget;
+  /**
+   * Network lookup budgets: `origins` for origin lookups, `names` for name lookups. Separate,
+   * so names never use up what origins need.
+   */
+  budgets?: { origins?: LookupBudget; names?: LookupBudget };
 }
 
 /** Cache sizes bound memory only; they do not change results. */
@@ -61,7 +64,8 @@ export function createHopEnricher(origins: OriginLookup, names: AsnNameLookup | 
   stats(): { originLookups: number; nameLookups: number };
 } {
   const size = options.cacheSize ?? DEFAULT_CACHE_SIZE;
-  const budget = options.budget;
+  const originBudget = options.budgets?.origins;
+  const nameBudget = options.budgets?.names;
   const originCache = new BoundedCache<string, Promise<Asn | null>>(size);
   const nameCache = new BoundedCache<Asn, Promise<string | null>>(size);
   let originLookups = 0;
@@ -84,13 +88,13 @@ export function createHopEnricher(origins: OriginLookup, names: AsnNameLookup | 
   const originAt = (address: string, at: string) =>
     cached(originCache, `${address}@${at}`, () => {
       originLookups += 1;
-      return origins.originAt(address, at, { budget });
+      return origins.originAt(address, at, { budget: originBudget });
     });
   const nameOf = (asn: Asn): Promise<string | null> => {
     if (!names) return Promise.resolve(null);
     return cached(nameCache, asn, () => {
       nameLookups += 1;
-      return names.name(asn, { budget });
+      return names.name(asn, { budget: nameBudget });
     }).catch((e: unknown) => {
       // A name is an annotation: losing it must not cost the origin.
       if (e instanceof LookupFailedError) return null;
@@ -100,7 +104,8 @@ export function createHopEnricher(origins: OriginLookup, names: AsnNameLookup | 
 
   return {
     async enrich(hops, at) {
-      // Origins first, all of them: one failure means no enriched path at all.
+      // Origins first, all of them: one failure means no enriched path at all, and no name
+      // lookup is spent on it.
       const asns = await Promise.all(hops.map((h) => (h.answered && h.address ? originAt(h.address, at) : Promise.resolve(h.asn))));
       return Promise.all(
         hops.map(async (h, i) => {

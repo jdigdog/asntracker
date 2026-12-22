@@ -1,4 +1,4 @@
-import type { BgpIngested, Detector, ModuleContext, Path, SampleIngested, Settings } from '@routemon/contracts';
+import type { Baseline, BgpIngested, Detector, ModuleContext, Path, SampleIngested, Settings } from '@routemon/contracts';
 import { inBaseline } from './baseline';
 import { enrichSamplePath, type HopEnricher } from './enrichment';
 import { pathShiftEventId } from './ids';
@@ -27,6 +27,25 @@ async function raisedBefore(ctx: ModuleContext, id: string, measuredAt: string):
 
 /** Log lines per batch for samples whose enrichment was skipped. */
 const SKIPPED_LOG_LINES = 5;
+
+/**
+ * True when the baseline judged this sample's route on probe ASNs: the sample was re-pointed by
+ * enrichment, its probe path was never confirmed by enrichment, was already stored when the
+ * baseline was computed, and its probe as_hash is one of the baseline's normal paths. This is
+ * the state of every pair whose baseline was computed before enrichment was turned on (or with
+ * probe paths counted): the enriched as_hash cannot be in it, yet the route is a normal one, so
+ * AS_PATH_SHIFT would be false. It lasts until the pair's next recompute, which counts
+ * enriched paths only (computeBaseline enrichedPathsOnly).
+ *
+ * Never for a frozen baseline: the window must compare against the frozen set as it is, and the
+ * last pre-freeze recompute already counted enriched paths only. A genuine change seen only by
+ * enrichment on a route whose probe path was enriched before (the usual case) is unaffected,
+ * because that probe path has enrichedAt set.
+ */
+export function probePathBaseline(baseline: Baseline | null, probePath: Path | null): boolean {
+  if (!baseline || baseline.frozen || !probePath || probePath.enrichedAt !== null || probePath.asHash === null) return false;
+  return ms(probePath.firstSeenAt) <= ms(baseline.computedAt) && inBaseline(baseline, probePath.asHash);
+}
 
 export async function handleSampleIngested(message: SampleIngested, ctx: ModuleContext, getEnricher: () => Promise<HopEnricher | null>): Promise<void> {
   const sample = await ctx.repos.samples.get(message.sampleId);
@@ -60,10 +79,15 @@ export async function handleSampleIngested(message: SampleIngested, ctx: ModuleC
   // a breaker can stay open for minutes and a retry storm would only push loss, latency and
   // reachability detection late or into the dead-letter queue.
   let enrichmentSkipped = false;
+  /** The probe path the sample pointed at before enrichment re-pointed it, if it did. */
+  let probePath: Path | null = null;
   if (path && enricher) {
     const res = await enrichSamplePath(ctx.repos, enricher, sample, path, ctx.clock.now().toISOString());
+    if (res.repointed) {
+      probePath = path;
+      sample.pathId = res.path.id;
+    }
     path = res.path;
-    if (res.repointed) sample.pathId = path.id;
     if (res.skipped) {
       enrichmentSkipped = true;
       if (mayLog(ctx, 'enrich.skipped', SKIPPED_LOG_LINES)) {
@@ -75,10 +99,18 @@ export async function handleSampleIngested(message: SampleIngested, ctx: ModuleC
   if (!evaluable) return;
 
   const settings = await ctx.settings.all();
-  const rules = activeRules(settings).filter((r) => r.accepts.includes('sample') && !(enrichmentSkipped && PATH_SHAPE_RULES.has(r.type)));
+  let rules = activeRules(settings).filter((r) => r.accepts.includes('sample') && !(enrichmentSkipped && PATH_SHAPE_RULES.has(r.type)));
   if (rules.length === 0) return;
 
   const baseline = await ctx.repos.baselines.get(sample.sourceId, sample.targetId, target.baselineEpoch);
+
+  if (has(rules, 'AS_PATH_SHIFT') && probePathBaseline(baseline, probePath)) {
+    rules = rules.filter((r) => r.type !== 'AS_PATH_SHIFT');
+    if (mayLog(ctx, 'enrich.probe_baseline', SKIPPED_LOG_LINES)) {
+      ctx.log.info('detector: baseline predates enrichment for this route, AS_PATH_SHIFT not run until it is recomputed', { id: message.id, sampleId: sample.id, probeAsHash: probePath?.asHash ?? null, asHash: path?.asHash ?? null });
+    }
+    if (rules.length === 0) return;
+  }
 
   const seenAsHashes: string[] = [];
   if (has(rules, 'AS_PATH_SHIFT') && baseline && path?.asHash && sample.reached === true && !inBaseline(baseline, path.asHash)) {

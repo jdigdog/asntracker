@@ -23,7 +23,15 @@ export interface BaselineInput {
   /** Pre-window samples of the pair in the epoch. */
   samples: readonly Sample[];
   /** Paths of those samples, by id. */
-  paths: ReadonlyMap<number, Pick<Path, 'asHash'>>;
+  paths: ReadonlyMap<number, Pick<Path, 'asHash' | 'enrichedAt'>>;
+  /**
+   * True when hop enrichment is on: only samples whose path is enriched count for the path set.
+   * A sample whose enrichment was skipped (lookup failure, budget spent) or that predates
+   * enrichment points at a probe path, whose hop ASNs come from the probe, not the lookup. Its
+   * as_hash can never match an enriched path, so counting it only dilutes the enriched hashes'
+   * shares towards detect.baseline.min_share (and later raises false AS_PATH_SHIFTs).
+   */
+  enrichedPathsOnly: boolean;
   /**
    * Samples measured before this instant are left out of the loss percentiles (but still
    * count for paths and RTT). Used to drop coarse early loss readings. Null keeps all.
@@ -33,8 +41,9 @@ export interface BaselineInput {
 
 /**
  * Baseline of one source-target pair.
- * - Paths: share of each as_hash among reached samples with a known as_hash; kept when the
- *   share is at least detect.baseline.min_share. Several ECMP paths can all qualify.
+ * - Paths: share of each as_hash among reached samples with a known as_hash (and, with
+ *   enrichedPathsOnly, an enriched path); kept when the share is at least
+ *   detect.baseline.min_share. Several ECMP paths can all qualify.
  * - Loss and RTT percentiles: reached samples only. An unreached sample is UNREACHABLE's
  *   business, and silent hops never contribute (sample loss is the final hop's loss).
  */
@@ -45,8 +54,10 @@ export function computeBaseline(input: BaselineInput, settings: BaselineSettings
   const counts = new Map<string, number>();
   let withHash = 0;
   for (const s of reached) {
-    const hash = s.pathId === null ? null : (input.paths.get(s.pathId)?.asHash ?? null);
-    if (hash === null) continue;
+    const path = s.pathId === null ? undefined : input.paths.get(s.pathId);
+    if (!path || path.asHash === null) continue;
+    if (input.enrichedPathsOnly && path.enrichedAt === null) continue;
+    const hash = path.asHash;
     withHash += 1;
     counts.set(hash, (counts.get(hash) ?? 0) + 1);
   }

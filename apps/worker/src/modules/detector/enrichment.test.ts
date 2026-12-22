@@ -95,13 +95,36 @@ describe('hop enrichment', () => {
     await expect(createHopEnricher(broken, null).enrich(hops([[TARGET_ADDRESS, 64496]]), FLIP)).rejects.toThrow('D1 unavailable');
   });
 
-  it('passes its budget to every origin and name lookup', async () => {
-    const budget = { remaining: 10 };
+  it('passes the origin budget to origin lookups and the name budget to name lookups', async () => {
+    const budgets = { origins: { remaining: 10 }, names: { remaining: 10 } };
     const seen: unknown[] = [];
     const origins: OriginLookup = { originAt: async (_a, _t, o) => (seen.push(o?.budget), 64500) };
     const n: AsnNameLookup = { name: async (_asn, o) => (seen.push(o?.budget), 'x') };
-    await createHopEnricher(origins, n, { budget }).enrich(hops([[TARGET_ADDRESS, 64496]]), FLIP);
-    expect(seen).toEqual([budget, budget]);
+    await createHopEnricher(origins, n, { budgets }).enrich(hops([[TARGET_ADDRESS, 64496]]), FLIP);
+    expect(seen).toHaveLength(2);
+    expect(seen[0]).toBe(budgets.origins);
+    expect(seen[1]).toBe(budgets.names);
+  });
+
+  it('spent name budget never costs an origin: names only drop, paths are still enriched', async () => {
+    const budgets = { origins: { remaining: 3 }, names: { remaining: 1 } };
+    const spend = (b: { remaining: number } | undefined) => {
+      if (b) {
+        if (b.remaining <= 0) throw new LookupFailedError('lookup budget spent');
+        b.remaining -= 1;
+      }
+    };
+    const origins: OriginLookup = { originAt: async (a, _t, o) => (spend(o?.budget), a === TARGET_ADDRESS ? 64500 : 64502 + Number(a.split('.')[3])) };
+    const n: AsnNameLookup = { name: async (asn, o) => (spend(o?.budget), `Example ${asn}`) };
+    const e = createHopEnricher(origins, n, { budgets });
+    // Sample 1 asks one origin and one name; sample 2 asks two new origins and two new names.
+    const first = await e.enrich(hops([[TARGET_ADDRESS, 64496]]), FLIP);
+    const second = await e.enrich(hops([['203.0.113.1', 64502], ['203.0.113.2', 64502], [TARGET_ADDRESS, 64496]]), FLIP);
+    expect(first.map((h) => [h.asn, h.asnName])).toEqual([[64500, 'Example 64500']]);
+    // The names budget ran out, the origins did not: ASNs are all from the lookup.
+    expect(second.map((h) => h.asn)).toEqual([64503, 64504, 64500]);
+    expect(second.map((h) => h.asnName)).toEqual([null, null, 'Example 64500']);
+    expect(budgets).toEqual({ origins: { remaining: 0 }, names: { remaining: 0 } });
   });
 
   it('caches lookups per address and time, and names per ASN', async () => {

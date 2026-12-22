@@ -2,14 +2,18 @@ import { describe, expect, it } from 'vitest';
 import { computeBaseline, lossThreshold, percentile, rttThreshold } from './baseline';
 import { SOURCE, TARGET, TEST_SETTINGS, baseline, offline, sample, unreachedSample } from './testing';
 
-const paths = new Map([
-  [1, { asHash: 'as-a' }],
-  [2, { asHash: 'as-b' }],
-  [3, { asHash: 'as-rare' }],
-  [4, { asHash: null }],
+const ENRICHED_AT = '2027-01-01T00:00:00Z';
+const paths = new Map<number, { asHash: string | null; enrichedAt: string | null }>([
+  [1, { asHash: 'as-a', enrichedAt: ENRICHED_AT }],
+  [2, { asHash: 'as-b', enrichedAt: ENRICHED_AT }],
+  [3, { asHash: 'as-rare', enrichedAt: ENRICHED_AT }],
+  [4, { asHash: null, enrichedAt: ENRICHED_AT }],
+  // Probe paths: hop ASNs as the probe reported them (enrichment skipped or not yet on).
+  [5, { asHash: 'as-a-probe', enrichedAt: null }],
+  [6, { asHash: 'as-b-probe', enrichedAt: null }],
 ]);
-const compute = (samples: ReturnType<typeof sample>[], lossSince: string | null = null) =>
-  computeBaseline({ sourceId: SOURCE, targetId: TARGET, epoch: 0, computedAt: '2027-01-08T00:00:00Z', samples, paths, lossSince }, TEST_SETTINGS);
+const compute = (samples: ReturnType<typeof sample>[], lossSince: string | null = null, enrichedPathsOnly = false) =>
+  computeBaseline({ sourceId: SOURCE, targetId: TARGET, epoch: 0, computedAt: '2027-01-08T00:00:00Z', samples, paths, lossSince, enrichedPathsOnly }, TEST_SETTINGS);
 
 describe('percentile', () => {
   it('uses nearest rank', () => {
@@ -66,6 +70,45 @@ describe('computeBaseline', () => {
     expect(cut.lossPct.p95).toBe(0);
     expect(cut.sampleCount).toBe(20);
     expect(cut.asHashes).toEqual([{ hash: 'as-a', share: 1 }]);
+  });
+
+  describe('with enrichment on', () => {
+    // 10 enriched samples on as-a and 1 on as-b (1/11 = 9.1%), plus 12 samples whose
+    // enrichment was skipped and that kept their probe paths.
+    const mixed = [
+      ...Array.from({ length: 10 }, () => sample({ pathId: 1, lossPct: 0, rttAvgMs: 10 })),
+      sample({ pathId: 2, lossPct: 0, rttAvgMs: 10 }),
+      ...Array.from({ length: 11 }, () => sample({ pathId: 5, lossPct: 2, rttAvgMs: 30 })),
+      sample({ pathId: 6, lossPct: 2, rttAvgMs: 30 }),
+    ];
+
+    it('counting probe paths dilutes an enriched ECMP path below min share (the bug)', () => {
+      // as-b: 1/23 = 4.3% < 5%, so a later as-b sample would raise AS_PATH_SHIFT.
+      const b = compute(mixed);
+      expect(b.asHashes.map((h) => h.hash)).toEqual(['as-a-probe', 'as-a']);
+    });
+
+    it('counts only samples on enriched paths for the path set', () => {
+      const b = compute(mixed, null, true);
+      expect(b.asHashes).toEqual([
+        { hash: 'as-a', share: 0.909091 },
+        { hash: 'as-b', share: 0.090909 },
+      ]);
+    });
+
+    it('still uses every reached sample for loss and RTT, and in sampleCount', () => {
+      const b = compute(mixed, null, true);
+      // 11 of 23 readings come from enriched paths and 12 from probe paths: both halves count.
+      expect(b.lossPct).toEqual({ p50: 2, p95: 2 });
+      expect(b.rttMs).toEqual({ p50: 30, p95: 30 });
+      expect(b.sampleCount).toBe(23);
+    });
+
+    it('gives no path set (so no AS_PATH_SHIFT) when no sample is on an enriched path yet', () => {
+      const b = compute([sample({ pathId: 5 }), sample({ pathId: 6 })], null, true);
+      expect(b.asHashes).toEqual([]);
+      expect(b.rttMs.p50).not.toBeNull();
+    });
   });
 
   it('gives null percentiles and no paths without reached samples', () => {

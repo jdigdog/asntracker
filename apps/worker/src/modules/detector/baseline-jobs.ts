@@ -71,6 +71,8 @@ export class BaselineJobs {
   constructor(
     private readonly ctx: ModuleContext,
     private readonly settings: JobSettings,
+    /** True when hop enrichment is on for the campaign: path sets then count enriched paths only (see computeBaseline). */
+    private readonly enrichedPathsOnly: (campaignId: string) => Promise<boolean> = async () => false,
   ) {}
 
   /**
@@ -120,6 +122,7 @@ export class BaselineJobs {
         samples,
         paths: new Map(paths.map((p) => [p.id, p])),
         lossSince: await this.lossSince,
+        enrichedPathsOnly: await this.enrichedPathsOnly(target.campaignId),
       },
       this.settings,
     );
