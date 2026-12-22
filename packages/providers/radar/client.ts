@@ -104,7 +104,12 @@ export class RadarProvider implements BgpPollProvider {
     }
   }
 
-  private async get<T>(path: string, query: Record<string, string>): Promise<RadarEnvelope<T>> {
+  /**
+   * One GET against the API, with timeout. Throws RateLimitedError on 429, RadarTimeoutError on
+   * timeout and RadarHttpError on any other non-2xx or an unsuccessful envelope. Public so the
+   * enrichment lookups can share this client (and its token) instead of building their own.
+   */
+  async get<T>(path: string, query: Record<string, string>): Promise<RadarEnvelope<T>> {
     const qs = new URLSearchParams({ ...query, format: 'json' }).toString();
     const what = `GET ${path}`;
     const { res, body } = await this.withTimeout(what, async (signal) => {
