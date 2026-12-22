@@ -52,6 +52,7 @@ const baselineRow = (r: Row): Baseline => ({
   computedAt: str(r.computed_at),
   frozen: toBool(r.frozen),
   asHashes: fromJson(r.as_hashes),
+  pathBasis: r.path_basis === 'enriched' ? 'enriched' : 'probe',
   lossPct: { p50: numNullable(r.loss_p50), p95: numNullable(r.loss_p95) },
   rttMs: { p50: numNullable(r.rtt_p50), p95: numNullable(r.rtt_p95) },
   sampleCount: num(r.sample_count),
@@ -72,14 +73,14 @@ export class D1BaselineRepository implements BaselineRepository {
   async upsert(b: Baseline) {
     await this.db
       .prepare(
-        `INSERT INTO baselines (source_id, target_id, epoch, computed_at, frozen, as_hashes, loss_p50, loss_p95, rtt_p50, rtt_p95, sample_count)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        `INSERT INTO baselines (source_id, target_id, epoch, computed_at, frozen, as_hashes, path_basis, loss_p50, loss_p95, rtt_p50, rtt_p95, sample_count)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT (source_id, target_id, epoch) DO UPDATE SET computed_at = excluded.computed_at, frozen = excluded.frozen,
-           as_hashes = excluded.as_hashes, loss_p50 = excluded.loss_p50, loss_p95 = excluded.loss_p95, rtt_p50 = excluded.rtt_p50,
+           as_hashes = excluded.as_hashes, path_basis = excluded.path_basis, loss_p50 = excluded.loss_p50, loss_p95 = excluded.loss_p95, rtt_p50 = excluded.rtt_p50,
            rtt_p95 = excluded.rtt_p95, sample_count = excluded.sample_count
          WHERE baselines.frozen = 0`,
       )
-      .bind(b.sourceId, b.targetId, b.epoch, b.computedAt, bit(b.frozen), toJson(b.asHashes), b.lossPct.p50, b.lossPct.p95, b.rttMs.p50, b.rttMs.p95, b.sampleCount)
+      .bind(b.sourceId, b.targetId, b.epoch, b.computedAt, bit(b.frozen), toJson(b.asHashes), b.pathBasis, b.lossPct.p50, b.lossPct.p95, b.rttMs.p50, b.rttMs.p95, b.sampleCount)
       .run();
   }
 

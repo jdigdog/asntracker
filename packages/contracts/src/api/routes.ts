@@ -124,6 +124,23 @@ export const ROUTES: RouteSpec[] = [
     responses: { 200: ok('Campaign.', S.CampaignDetailResponse, { campaign: ex.exampleCampaign, regions: [ex.exampleRegion] }), 401: E401, 404: E404 },
   },
   {
+    method: 'get', path: '/api/asns', operationId: 'listAsns',
+    summary: 'Names and campaign roles for up to 100 ASNs, for labelling. Names may be null until known.', admin: false,
+    params: [
+      query('campaignId', 'Campaign id; roles are relative to it.', Id, true),
+      query('asns', 'Comma-separated ASNs, at most 100.', z.string().regex(/^\d{1,10}(,\d{1,10}){0,99}$/), true),
+    ],
+    responses: {
+      200: ok('ASN directory entries, in request order, one per distinct ASN.', S.AsnListResponse, {
+        items: [
+          { asn: ex.exampleRegion.asn, name: 'EXAMPLE-REGION-NET', role: 'region' },
+          { asn: 64496, name: null, role: 'other' },
+        ],
+      }),
+      400: E400, 401: E401,
+    },
+  },
+  {
     method: 'get', path: '/api/mesh', operationId: 'getMesh', summary: 'Source x target state at an instant.', admin: false,
     params: [query('campaignId', 'Campaign id.', Id, true), query('at', 'Instant (UTC); defaults to now.', IsoTimestamp)],
     responses: {
@@ -133,7 +150,7 @@ export const ROUTES: RouteSpec[] = [
         sources: [ex.exampleSource],
         targets: [ex.exampleTarget],
         regions: [ex.exampleRegion],
-        cells: [{ sourceId: ex.exampleSource.id, targetId: ex.exampleTarget.id, state: 'path_shifted', sampleId: 1001, measuredAt: '2027-01-09T17:02:31Z', lossPct: 0, rttAvgMs: 10.4 }],
+        cells: [{ sourceId: ex.exampleSource.id, targetId: ex.exampleTarget.id, state: 'path_shifted', sampleId: 1001, measuredAt: '2027-01-09T17:02:31Z', lossPct: 0, rttAvgMs: 10.4, onRegionAsn: true }],
       }),
       400: E400, 401: E401,
     },
@@ -214,10 +231,26 @@ export const ROUTES: RouteSpec[] = [
     },
   },
 
+  {
+    method: 'get', path: '/api/regions/{regionId}/report/draft', operationId: 'getRegionReportDraft',
+    summary: "The post-window report draft for the region's current window. 404 until the ai module has written it.", admin: false,
+    params: [path('regionId', 'Region id.')],
+    responses: { 200: ok('Report draft.', S.ReportDraftResponse, { draft: ex.exampleReportDraft }), 401: E401, 404: E404 },
+  },
+
   /* ----- admin routes ----- */
   {
     method: 'get', path: '/api/admin/_modules', operationId: 'listAdminModules', summary: 'Registered admin resources and their field schemas.', admin: true, params: [],
     responses: { 200: ok('Resource definitions.', S.ModulesResponse, { modules: [ex.exampleTargetsResource] }), 401: E401, 403: E403 },
+  },
+  {
+    method: 'post', path: '/api/admin/report-drafts/{regionId}/approve', operationId: 'approveReportDraft',
+    summary: "Approve the region's current report draft. Sets status, approvedBy (the caller) and approvedAt; audited. Approving twice is a no-op.", admin: true,
+    params: [path('regionId', 'Region id.')],
+    responses: {
+      200: ok('The approved draft.', S.ReportDraftResponse, { draft: { ...ex.exampleReportDraft, status: 'approved', approvedBy: 'admin@example.net', approvedAt: '2027-01-11T09:00:00Z' } }),
+      401: E401, 403: E403, 404: E404,
+    },
   },
   {
     method: 'get', path: '/api/admin/targets', operationId: 'listTargets', summary: 'List targets.', admin: true,

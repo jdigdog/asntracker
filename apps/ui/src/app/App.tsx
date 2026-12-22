@@ -3,6 +3,7 @@ import { useCallback, useEffect, useMemo, useState } from 'preact/hooks';
 import { call } from '../api/client';
 import { LazyView } from '../components/LazyView';
 import { ViewState } from '../components/ViewState';
+import { createAsnDirectory } from '../lib/asnDirectory';
 import { HOUR, toIso } from '../lib/time';
 import { applyTheme, preferredTheme, storeTheme } from '../theme/apply';
 import { THEMES, type ThemeName } from '../theme/tokens';
@@ -28,6 +29,7 @@ export function App() {
   const [regions, setRegions] = useState<{ campaignId: string; regions: Region[] } | null>(null);
   const [bootTick, setBootTick] = useState(0);
   const mesh = useMemo(() => createMeshCache(), []);
+  const asnDirectory = useMemo(() => createAsnDirectory((campaignId, asns) => call('listAsns', { query: { campaignId, asns: asns.join(',') } }).then((r) => r.items)), []);
 
   useEffect(() => applyTheme(themeName), [themeName]);
 
@@ -117,6 +119,7 @@ export function App() {
     go: (path, extra, options) => navigate(path, globalQuery(extra), options),
     setRange: (r) => navigate(route.path, { ...route.query, from: r.from, to: r.to }),
     mesh,
+    asnDirectory,
   };
 
   const section = route.segments[0] ?? 'mesh';

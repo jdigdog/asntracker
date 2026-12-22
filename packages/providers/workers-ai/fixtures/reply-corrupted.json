@@ -1,0 +1,14 @@
+{
+  "synthetic": true,
+  "description": "A corrupted reply for the first window-basic incident: an invented time, ASN, prefix and count.",
+  "documentedShape": "https://developers.cloudflare.com/workers-ai/models/llama-3.1-8b-instruct/",
+  "context": { "summary": "scenarios/window-basic/expected-incidents.json#incidents/0/summary", "promptVersion": "incident-v1", "model": "test-model" },
+  "response": {
+    "response": "At 17:05 UTC AS64999 replaced AS64496 for 198.51.100.0/24, affecting 7 sources in Region A."
+  },
+  "expected": {
+    "text": "At 17:05 UTC AS64999 replaced AS64496 for 198.51.100.0/24, affecting 7 sources in Region A.",
+    "model": "test-model",
+    "promptVersion": "incident-v1"
+  }
+}

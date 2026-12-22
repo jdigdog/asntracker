@@ -1,5 +1,12 @@
 import {
+  Asn,
   CONTRACTS_VERSION,
+  LookupFailedError,
+  ReportDraft,
+  reportDraftKey,
+  type AsnInfo,
+  type AsnRole,
+  type LookupBudget,
   type AffectedSource,
   type BgpState,
   type CoverageGap,
@@ -18,7 +25,7 @@ import {
   type api,
 } from '@routemon/contracts';
 import type { Identity } from './access';
-import { checkRange, notFound, openRange, pageLimit, withCursor, type Range, type RequestSettings } from './http';
+import { HttpError, badRequest, checkRange, notFound, openRange, pageLimit, withCursor, type Range, type RequestSettings } from './http';
 
 /**
  * Read-route handlers. Every handler does a bounded number of D1 queries: lists are read in
@@ -43,6 +50,13 @@ export const CAPS = {
   reportStatePages: 10,
   reportIncidentPages: 2,
 } as const;
+
+/**
+ * Bounds on ASN name lookups in one /api/asns request: lookups that may go to the network
+ * (cached answers cost nothing) and lookups in flight at once. Contract request: make the
+ * first a settings key (api.asn_names.lookups_per_request).
+ */
+export const ASN_NAMES = { networkLookups: 25, concurrency: 8 } as const;
 
 /** Ranges longer than this are served at hourly resolution (contract: "over 30 days"). */
 export const HOURLY_AFTER_MS = 30 * DAY;
@@ -91,6 +105,69 @@ export async function getCampaign(r: ReadCtx): Promise<api.CampaignDetailRespons
   const campaign = await r.ctx.repos.campaigns.get(str(r.params.campaignId));
   if (!campaign) throw notFound('no such campaign');
   return { campaign, regions: await r.ctx.repos.regions.listByCampaign(campaign.id) };
+}
+
+/* ---------- ASN directory ---------- */
+
+/** Distinct ASNs from the comma-separated list, in first-seen order. 400 when one is invalid. */
+export function parseAsnList(raw: string): number[] {
+  const out: number[] = [];
+  const seen = new Set<number>();
+  for (const part of raw.split(',')) {
+    const parsed = Asn.safeParse(Number(part));
+    if (!/^\d+$/.test(part) || !parsed.success) throw badRequest('invalid query parameter: asns');
+    if (!seen.has(parsed.data)) {
+      seen.add(parsed.data);
+      out.push(parsed.data);
+    }
+  }
+  return out;
+}
+
+/** Runs fn over items with at most `limit` calls in flight; results in item order. */
+async function mapBounded<T, R>(items: readonly T[], limit: number, fn: (item: T) => Promise<R>): Promise<R[]> {
+  const out = new Array<R>(items.length);
+  let next = 0;
+  const worker = async () => {
+    while (next < items.length) {
+      const i = next++;
+      out[i] = await fn(items[i]!);
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
+  return out;
+}
+
+export async function listAsns(r: ReadCtx): Promise<api.AsnListResponse> {
+  const { ctx } = r;
+  const asns = parseAsnList(str(r.params.asns));
+  const campaign = await ctx.repos.campaigns.get(str(r.params.campaignId));
+  if (!campaign) throw badRequest('no such campaign');
+  const [regions, sources] = await Promise.all([ctx.repos.regions.listByCampaign(campaign.id), ctx.repos.sources.list(campaign.id)]);
+
+  // Roles from seed and D1 data only; the first matching role wins.
+  const roleSets: [AsnRole, Set<number>][] = [
+    ['region', new Set(regions.map((g) => g.asn))],
+    ['excluded_source', new Set(campaign.excludedSourceAsns)],
+    ['probe_network', new Set(sources.flatMap((s) => (s.asn === null ? [] : [s.asn])))],
+  ];
+  const roleOf = (asn: number): AsnRole => roleSets.find(([, set]) => set.has(asn))?.[0] ?? 'other';
+
+  // Names: no repository looks up hop names by ASN, so they come from the name lookup alone.
+  const lookup = ctx.providers.asnNames;
+  const budget: LookupBudget = { remaining: ASN_NAMES.networkLookups };
+  const nameOf = async (asn: number): Promise<string | null> => {
+    if (!lookup) return null;
+    try {
+      return await lookup.name(asn, { budget });
+    } catch (e) {
+      if (!(e instanceof LookupFailedError)) ctx.log.warn('asn name lookup failed', { module: 'api', asn, error: String(e) });
+      return null;
+    }
+  };
+  const names = await mapBounded(asns, ASN_NAMES.concurrency, nameOf);
+  const items: AsnInfo[] = asns.map((asn, i) => ({ asn, name: names[i] ?? null, role: roleOf(asn) }));
+  return { items };
 }
 
 /* ---------- mesh ---------- */
@@ -153,7 +230,9 @@ export async function mesh(r: ReadCtx): Promise<api.MeshResponse> {
   const pathIds = new Set<number>();
   for (const s of cellSample.values()) if (s.pathId !== null) pathIds.add(s.pathId);
   for (const e of lastShift.values()) if (e.after?.kind === 'path') pathIds.add(Number(e.after.id));
-  const asHashOf = new Map((await ctx.repos.paths.getMany([...pathIds])).map((p) => [p.id, p.asHash]));
+  const pathById = new Map((await ctx.repos.paths.getMany([...pathIds])).map((p) => [p.id, p]));
+  const asHashOf = new Map([...pathById].map(([id, p]) => [id, p.asHash]));
+  const regionAsn = new Map(regions.map((g) => [g.id, g.asn]));
 
   const cells: api.MeshResponse['cells'] = [];
   for (const source of sources) {
@@ -168,12 +247,24 @@ export async function mesh(r: ReadCtx): Promise<api.MeshResponse> {
         measuredAt: s?.measuredAt ?? null,
         lossPct: s?.lossPct ?? null,
         rttAvgMs: s?.rttAvgMs ?? null,
+        onRegionAsn: onRegionAsn(s, s?.pathId != null ? pathById.get(s.pathId) : undefined, regionAsn.get(target.regionId)),
       });
     }
   }
   // Admin notes and override reasons are free text written by admins: not for anonymous readers.
   const shown = r.identity.authenticated ? targets : targets.map((t) => ({ ...t, notes: null, overrideReason: null }));
   return { campaignId: campaign.id, at, sources, targets: shown, regions, cells };
+}
+
+/**
+ * Whether the sample's AS path (the ASNs of its answered hops) contains the region ASN. Null
+ * when the sample did not reach the target, has no path, or no hop has a known ASN.
+ */
+export function onRegionAsn(s: Sample | null, path: Path | undefined, regionAsn: number | undefined): boolean | null {
+  if (!s || s.status !== 'ok' || s.reached !== true || !path || regionAsn === undefined) return null;
+  const asns = path.hops.flatMap((h) => (h.answered && h.asn !== null ? [h.asn] : []));
+  if (asns.length === 0) return null;
+  return asns.includes(regionAsn);
 }
 
 function refIs(ref: EventRef | null, kind: EventRef['kind'], id: string | number): boolean {
@@ -508,4 +599,33 @@ export async function report(r: ReadCtx): Promise<api.ReportResponse> {
     incidents: ordered,
     complete,
   };
+}
+
+/* ---------- post-window report draft ---------- */
+
+/**
+ * The draft the ai module wrote for the region's current window (raw store, reportDraftKey).
+ *
+ * A stored draft that does not parse answers 500 and is logged, not 404: the object exists, so
+ * "not written yet" would be false, and the ai module never rewrites an existing key, so a 404
+ * would hide a fault that needs an operator for good.
+ */
+export async function reportDraft(r: ReadCtx): Promise<api.ReportDraftResponse> {
+  const { ctx } = r;
+  const region = await ctx.repos.regions.get(str(r.params.regionId));
+  if (!region) throw notFound('no such region');
+  const key = reportDraftKey(region.id, region.windowEnd);
+  const body = await ctx.raw.get(key);
+  if (body === null) throw notFound('no report draft for this region yet');
+  let parsed: ReturnType<typeof ReportDraft.safeParse> | null = null;
+  try {
+    parsed = ReportDraft.safeParse(JSON.parse(body));
+  } catch {
+    parsed = null;
+  }
+  if (!parsed?.success) {
+    ctx.log.error('stored report draft is invalid', { module: 'api', key, error: parsed ? parsed.error.issues.slice(0, 3).map((i) => i.message).join('; ') : 'not JSON' });
+    throw new HttpError(500, 'internal', 'stored report draft is invalid');
+  }
+  return { draft: parsed.data };
 }

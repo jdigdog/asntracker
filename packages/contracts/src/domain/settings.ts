@@ -32,6 +32,19 @@ export const SettingsSchema = z
     'budget.globalping.hourly_cap': positiveInt,
     'ai.narrator.model': z.string().min(1),
     'ai.narrator.enabled': z.boolean(),
+    // 1.6.0: narration and report tuning.
+    /** Seconds to wait for one model reply. */
+    'ai.narrator.timeout_seconds': positiveInt.default(30),
+    'ai.narrator.max_tokens': positiveInt.default(256),
+    'ai.narrator.temperature': z.number().min(0).max(2).default(0.2),
+    /** Model calls per incident before the template sentence is stored. */
+    'ai.narrator.attempts': positiveInt.default(2),
+    /** Longest narrative accepted, in characters. */
+    'ai.narrator.max_chars': positiveInt.default(700),
+    /** Hours after settle end to wait for open incidents before writing an incomplete draft. */
+    'ai.report.wait_hours': z.number().min(0).default(24),
+    /** Days after settle end the report job keeps checking a region for its draft. */
+    'ai.report.check_days': positiveInt.default(14),
     'api.max_range_hours': positive,
     'api.max_page_size': positiveInt,
     'collect.fetch_delay_seconds': positiveInt,
@@ -47,6 +60,25 @@ export const SettingsSchema = z
     'detect.loss.baseline_since': IsoTimestamp.nullable().default(null),
     /** How far back baselines read samples. */
     'detect.baseline.lookback_days': positiveInt.default(14),
+    // 1.4.0: hop enrichment.
+    /** The campaign's own BGP state gives a watched address's origin only if polled this recently. */
+    'enrich.own_state_max_age_minutes': positiveInt.default(360),
+    /** Cached routing-table answers for addresses inside a campaign range are used only this fresh. */
+    'enrich.campaign_range_max_age_minutes': positiveInt.default(5),
+    /**
+     * Origin lookups that may go to the network per 5 minutes in one isolate (the sample.ingested
+     * consumer runs one batch at a time). Past it, enrichment is skipped until the window rolls.
+     * A best-effort bound that keeps enrichment well inside the API quota it shares with BGP
+     * polling; a new isolate starts a fresh window, and the 429 breaker is the hard guard.
+     */
+    'enrich.lookup.origins_per_5min': positiveInt.default(200),
+    /** Name lookups that may go to the network per 5 minutes; past it, names stay empty. */
+    'enrich.lookup.names_per_5min': positiveInt.default(100),
+    /**
+     * Enriched samples a pair needs in the lookback before its baseline path set is built from
+     * enriched paths; below it the baseline stays on probe paths.
+     */
+    'detect.baseline.min_enriched_samples': positiveInt.default(48),
   })
   .meta({ id: 'Settings' });
 export type Settings = z.infer<typeof SettingsSchema>;

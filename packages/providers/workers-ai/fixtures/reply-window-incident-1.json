@@ -1,0 +1,14 @@
+{
+  "synthetic": true,
+  "description": "Reply for the first window-basic incident: origin change with loss at one source.",
+  "documentedShape": "https://developers.cloudflare.com/workers-ai/models/llama-3.1-8b-instruct/",
+  "context": { "summary": "scenarios/window-basic/expected-incidents.json#incidents/0/summary", "promptVersion": "incident-v1", "model": "test-model" },
+  "response": {
+    "response": "  At 17:03 UTC on 2027-01-09 the origin of 192.0.2.0/24 in Region A changed from AS64496 to AS64500, which reached 100% peer visibility. Metro A shifted path and saw peak loss of 33.3% for 4 minutes, while Metro B and Metro C shifted path without loss. The incident closed at 17:16:30 UTC after 13.5 minutes.\n"
+  },
+  "expected": {
+    "text": "At 17:03 UTC on 2027-01-09 the origin of 192.0.2.0/24 in Region A changed from AS64496 to AS64500, which reached 100% peer visibility. Metro A shifted path and saw peak loss of 33.3% for 4 minutes, while Metro B and Metro C shifted path without loss. The incident closed at 17:16:30 UTC after 13.5 minutes.",
+    "model": "test-model",
+    "promptVersion": "incident-v1"
+  }
+}

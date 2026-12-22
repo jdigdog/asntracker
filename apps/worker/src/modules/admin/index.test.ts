@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
-import { MODULE_NAMES, parseMessage, type IncidentSummary, type SampleInput, type ModuleContext, type ResourceDefinition, type RouteSpec } from '@routemon/contracts';
+import { MODULE_NAMES, ReportDraft, examples, parseMessage, reportDraftKey, type IncidentSummary, type SampleInput, type ModuleContext, type ResourceDefinition, type RouteSpec } from '@routemon/contracts';
 import { WINDOW_SCENARIO, loadJson } from '@routemon/contracts/fixtures';
-import { FakeBus, createTestContext, createTestDb, fixedClock, type TestDatabase } from '@routemon/contracts/testing';
+import { FakeBus, captureLogger, createTestContext, createTestDb, fixedClock, type TestDatabase } from '@routemon/contracts/testing';
 import { createRepositories, createSettingsReader, loadSeed } from '@routemon/storage';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { ADMIN_EMAILS_KEY } from './access';
@@ -128,6 +128,16 @@ function conforms(operationId: string, status: number, body: unknown) {
 }
 
 const enc = encodeURIComponent;
+
+/** Stores a draft for the region's current window, as the ai module does; returns its key. */
+async function storeDraft(h: Harness, body?: string): Promise<string> {
+  const region = (await h.ctx.repos.regions.get(h.ids.regionId))!;
+  const key = reportDraftKey(region.id, region.windowEnd);
+  const draft = { ...examples.exampleReportDraft, regionId: region.id, campaignId: region.campaignId, windowEnd: region.windowEnd };
+  await h.ctx.raw.put(key, body ?? JSON.stringify(draft), { regionId: region.id, status: 'draft' });
+  return key;
+}
+const approvePath = (h: Harness) => `/api/admin/report-drafts/${enc(h.ids.regionId)}/approve`;
 
 describe('admin module', () => {
   it('registers under its own name', () => {
@@ -323,6 +333,43 @@ describe('contract tests: every admin route against a fixture-seeded D1', () => 
     expect((await h.req('GET', '/api/admin/nope')).status).toBe(404);
   });
 
+  it('report drafts: approve', async () => {
+    const h = await harness();
+    expect((await h.req('POST', '/api/admin/report-drafts/nope/approve')).status).toBe(404);
+    const missing = await check(h, 'approveReportDraft', 'POST', approvePath(h), 404);
+    expect(missing.error.message).toMatch(/no report draft/);
+    const key = await storeDraft(h);
+    const before = h.audits();
+    // The approver comes from the Access check; a body naming someone else is ignored.
+    const body = await check(h, 'approveReportDraft', 'POST', approvePath(h), 200, { approvedBy: 'someone@example.net' });
+    expect(body.draft).toMatchObject({ status: 'approved', approvedBy: ADMIN, approvedAt: NOW.replace('Z', '.000Z') });
+    const stored = ReportDraft.parse(JSON.parse((await h.ctx.raw.get(key))!));
+    expect(stored).toEqual(body.draft);
+    expect(h.audits() - before).toBe(1);
+    const row = (await h.ctx.repos.auditLog.list({ resource: 'report-drafts' }, { limit: 10 })).items[0]!;
+    expect(row).toMatchObject({
+      user: ADMIN,
+      role: 'admin',
+      action: 'update',
+      resource: 'report-drafts',
+      resourceId: h.ids.regionId,
+      before: { status: 'draft' },
+      after: { status: 'approved', approvedBy: ADMIN, approvedAt: NOW.replace('Z', '.000Z') },
+    });
+
+    // Approving again is a no-op: same draft, no audit row, nothing rewritten.
+    h.clock.advanceMinutes(60);
+    const again = await h.req('POST', approvePath(h));
+    expect(again.status).toBe(200);
+    expect(again.body).toEqual(body);
+    expect(h.audits() - before).toBe(1);
+    expect(ReportDraft.parse(JSON.parse((await h.ctx.raw.get(key))!))).toEqual(body.draft);
+
+    // Other methods and sub-paths under report-drafts do not reach the generic resource layer.
+    expect((await h.req('GET', approvePath(h))).status).toBe(404);
+    expect((await h.req('GET', '/api/admin/report-drafts')).status).toBe(404);
+  });
+
   it('covered every admin route', () => {
     expect([...covered].sort()).toEqual(ADMIN_ROUTES.map((r) => r.operationId).sort());
   });
@@ -336,7 +383,8 @@ function sampleRequests(h: Harness): { op: string; method: string; path: string;
       .replace('{targetId}', t)
       .replace('{requestId}', 'test-0-000000000000')
       .replace('{key}', 'api.max_page_size')
-      .replace('{resource}', 'targets');
+      .replace('{resource}', 'targets')
+      .replace('{regionId}', enc(h.ids.regionId));
     const body = r.requestBody?.example;
     return { op: r.operationId, method: r.method.toUpperCase(), path, ...(body !== undefined ? { body } : {}) };
   });
@@ -384,7 +432,9 @@ describe('audit', () => {
       ['DELETE', `/api/admin/targets/${enc(`${h.ids.campaignId}:new.example.net:tcp:3478`)}`],
       ['PUT', '/api/admin/settings/api.max_page_size', { value: 200 }],
       ['POST', '/api/admin/widgets', { name: 'w', kind: 'a' }],
+      ['POST', approvePath(h)],
     ];
+    await storeDraft(h);
     for (const [method, path, body] of writes) {
       const before = h.audits();
       const res = await h.req(method, path, body);
@@ -403,7 +453,7 @@ describe('audit', () => {
     expect(h.audits() - before).toBe(1);
 
     const actions = (h.db.sqlite.prepare('SELECT action FROM audit_log ORDER BY id').all() as { action: string }[]).map((r) => r.action);
-    expect(actions).toEqual(['create', 'update', 'test', 'retire', 'delete', 'settings', 'create', 'update', 'delete', 'import']);
+    expect(actions).toEqual(['create', 'update', 'test', 'retire', 'delete', 'settings', 'create', 'update', 'update', 'delete', 'import']);
   });
 
   it('refused writes leave no audit row', async () => {
@@ -418,6 +468,32 @@ describe('audit', () => {
       ['POST', '/api/admin/targets', '{not json'],
     ];
     for (const [method, path, body] of refused) expect((await h.req(method, path, body)).status).toBeGreaterThanOrEqual(400);
+    expect(h.audits()).toBe(0);
+  });
+});
+
+describe('report draft approval faults', () => {
+  it('a viewer cannot approve; the draft and audit log stay as they were', async () => {
+    const h = await harness();
+    const key = await storeDraft(h);
+    const res = await h.req('POST', approvePath(h), undefined, h.tokens.viewer);
+    expect(res.status).toBe(403);
+    expect(JSON.parse((await h.ctx.raw.get(key))!).status).toBe('draft');
+    expect(h.audits()).toBe(0);
+  });
+
+  it('a stored draft that does not parse answers 500, is logged, and is not overwritten', async () => {
+    const h = await harness();
+    const log = captureLogger();
+    h.ctx.log = log;
+    for (const body of ['{not json', JSON.stringify({ kind: 'report', status: 'draft' })]) {
+      const key = await storeDraft(h, body);
+      const res = await h.req('POST', approvePath(h));
+      expect(res.status).toBe(500);
+      expect(res.body.error.code).toBe('internal');
+      expect(await h.ctx.raw.get(key)).toBe(body);
+    }
+    expect(log.entries.filter((e) => e.level === 'error' && e.message === 'stored report draft is invalid')).toHaveLength(2);
     expect(h.audits()).toBe(0);
   });
 });
@@ -525,6 +601,7 @@ describe('generic resource layer', () => {
 
   it('refuses reserved, duplicate and inconsistent definitions', () => {
     expect(() => createAdminModule({ resources: () => [{ definition: { ...WIDGETS, name: 'settings' } }] })).toThrow(/reserved/);
+    expect(() => createAdminModule({ resources: () => [{ definition: { ...WIDGETS, name: 'report-drafts' } }] })).toThrow(/reserved/);
     expect(() => createAdminModule({ resources: (d) => [...d, ...d] })).toThrow(/twice/);
     expect(() => createAdminModule({ resources: () => [{ definition: { ...WIDGETS, actions: ['test'] } }] })).toThrow(/action/);
   });

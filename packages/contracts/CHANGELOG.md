@@ -3,6 +3,59 @@
 Every change to `packages/contracts` is recorded here. Breaking changes bump the major
 version, and queue message schema changes bump `MESSAGE_VERSION`.
 
+## 1.6.0 (Phase 3: report drafts, narrator tuning)
+
+Additive except `NarrationRequest.promptVersion`, now `NarrationPromptVersion`.
+
+- `ReportDraft` (`domain/report.ts`) and `reportDraftKey(regionId, windowEnd)`: the ai module
+  writes the draft to the raw store at that key; the api module serves it at
+  `GET /api/regions/{regionId}/report/draft`; the admin module approves it at
+  `POST /api/admin/report-drafts/{regionId}/approve` (caller from the Access check, audited).
+  Draft text is plain text; renderers escape it. `markdown` has no approval status line.
+  (ai requests 2 and 3; a D1 table can replace the raw store later.)
+- `NARRATION_PROMPT_VERSIONS` / `NarrationPromptVersion` (ai request 5).
+- Settings keys `ai.narrator.timeout_seconds` (30), `ai.narrator.max_tokens` (256),
+  `ai.narrator.temperature` (0.2), `ai.narrator.attempts` (2), `ai.narrator.max_chars` (700),
+  `ai.report.wait_hours` (24) and `ai.report.check_days` (14).
+- Deferred: `narrateReport` (reports stay template-built in V1), a `report_drafts` table, a
+  `narrativeStatus` filter and narrative trace key, a shared `reportFacts` helper.
+
+## 1.5.0 (Phase 3: ASN directory, mesh region-ASN flag)
+
+Additive for consumers; the api module must fill the new mesh field.
+
+- `AsnRole` and `AsnInfo` (`domain/asn.ts`), and `GET /api/asns?campaignId=&asns=` returning
+  names and campaign roles for up to 100 ASNs, so the UI can name ASNs that appear only in BGP
+  data. (ui request 1, PR 11.)
+- `MeshCell.onRegionAsn` (`boolean | null`): whether the latest sample's AS path contains the
+  cell's region ASN. (ui request 2, PR 11.)
+
+## 1.4.0 (Phase 3: enrichment lookups)
+
+Source-breaking for code that builds a `Providers` object (only `createProviders` and test
+doubles): it must add the two new members. Additive for modules.
+
+- `Providers.origins` (`OriginLookup | null`) and `Providers.asnNames` (`AsnNameLookup | null`),
+  so the detector can enrich hops in production. (detector request 2, PR 9.)
+- `OriginLookup.originAt` and `AsnNameLookup.name` take options: `maxAgeMs` for cached answers
+  and a `LookupBudget` (a window budget in practice). A lookup that cannot answer throws `LookupFailedError`
+  (with `retryAt` when known); `null` now means only "no covering route" / "no name".
+- Settings keys `enrich.own_state_max_age_minutes` (360), `enrich.campaign_range_max_age_minutes`
+  (5), `enrich.lookup.origins_per_5min` (200) and `enrich.lookup.names_per_5min` (100).
+  The lookup budgets are per 5 minutes in an isolate, not per invocation, and the
+  sample.ingested consumer now runs with `max_concurrency = 1`. This is a best-effort bound on
+  calls that share the API quota with BGP polling (at most 150 polls per 5 minutes): a new
+  isolate starts a fresh window, and 429 handling is the hard guard.
+- Settings key `detect.baseline.min_enriched_samples` (48): below it a pair's baseline path set
+  stays on probe paths.
+- `Baseline.pathBasis` (`'probe' | 'enriched'`) and migration 0003 (`baselines.path_basis`,
+  default `'probe'`), so the detector can tell baselines built before enrichment was on.
+- `SPECIAL_USE_RANGES` and `isGlobalAddress` in `net.ts`; the guardrail allows exactly these
+  literals.
+- `net.ts`: `parsePrefixText`, `cidrWithin`, `isIpAddress`, `cidrLength`, shared prefix
+  arithmetic for modules.
+- Synthetic Radar fixtures for the longest-prefix-match lookup and the ASN entity lookup.
+
 ## 1.3.0 (Phase 3: settings keys, audit filter)
 
 Additive. Every new settings key has a schema default, so a D1 that predates them still

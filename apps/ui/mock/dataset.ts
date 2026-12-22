@@ -16,6 +16,7 @@ import {
   type Json,
   type Path,
   type Region,
+  type ReportDraft,
   type ResourceDefinition,
   type Sample,
   type Setting,
@@ -59,6 +60,11 @@ export interface MockData {
   modules: ResourceDefinition[];
   /** Rows of generic admin resources other than targets, by resource name. */
   resources: Record<string, Record<string, Json>[]>;
+  /**
+   * Report drafts by region id. Empty at build: the mock server writes a draft on first read for
+   * a region the scenario has reached (see server.ts); tests may put their own here.
+   */
+  reportDrafts: Record<string, ReportDraft>;
 }
 
 interface ScenarioFile {
@@ -122,6 +128,7 @@ export function buildMockData(files: ScenarioFiles[], options: BuildOptions = {}
     audit: [],
     modules: [...REAL_ADMIN_MODULES.map((m) => structuredClone(m)), ...(options.extraModules ?? []).map((m) => m.definition)],
     resources: Object.fromEntries((options.extraModules ?? []).map((m) => [m.definition.name, m.rows.map((r) => ({ ...r }))])),
+    reportDrafts: {},
   };
 
   // Load every scenario first so the clock can be set after the last measurement.

@@ -73,12 +73,16 @@ export function seedLiterals(s: SeedShape): { label: string; pattern: RegExp }[]
   return out;
 }
 
-export function literalViolations(text: string, patterns = seedLiterals(seed)): string[] {
+export function literalViolations(text: string, patterns = seedLiterals(seed), path = ''): string[] {
   const found: string[] = [];
   for (const { label, pattern } of patterns) if (pattern.test(text)) found.push(label);
   for (const g of GENERIC_LITERALS) {
     const re = new RegExp(g.pattern.source, g.pattern.flags.includes('g') ? g.pattern.flags : g.pattern.flags + 'g');
-    for (const m of text.matchAll(re)) if (!g.allow || !g.allow.test(m[0])) found.push(`${g.name} "${m[0]}"`);
+    const fileAllow = g.allowInFiles && g.allowInFiles.paths.includes(path) ? g.allowInFiles.allow : null;
+    for (const m of text.matchAll(re)) {
+      if (g.allow?.test(m[0]) || fileAllow?.test(m[0])) continue;
+      found.push(`${g.name} "${m[0]}"`);
+    }
   }
   return found;
 }
@@ -127,7 +131,7 @@ describe('guardrails', () => {
   it('no hard-coded region, ASN, hostname or prefix in code', () => {
     const bad = files
       .filter((f) => !isTest(f.path) && !inAny(f.path, FIXTURE_DIRS))
-      .flatMap((f) => literalViolations(f.text).map((v) => `${f.path}: ${v}`));
+      .flatMap((f) => literalViolations(f.text, undefined, f.path).map((v) => `${f.path}: ${v}`));
     expect(bad).toEqual([]);
   });
 
@@ -170,6 +174,9 @@ describe('guardrail detectors catch planted violations', () => {
     ];
     for (const line of planted) expect(literalViolations(line), line).not.toEqual([]);
     expect(literalViolations(`const doc = '192.0.2.0/24'; const asn = 64500;`)).toEqual([]);
+    // Special-use ranges are allowed only in the contracts file that lists them.
+    expect(literalViolations(`const r = '10.0.0.0/8';`)).not.toEqual([]);
+    expect(literalViolations(`const r = '10.0.0.0/8';`, undefined, 'packages/contracts/src/net.ts')).toEqual([]);
   });
 
   it('flags provider names, SQL and cross-module imports', () => {

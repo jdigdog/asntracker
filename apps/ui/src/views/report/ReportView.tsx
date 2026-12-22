@@ -2,12 +2,14 @@ import type { Region, api } from '@routemon/contracts';
 import { call } from '../../api/client';
 import { useApp } from '../../app/context';
 import { ViewState } from '../../components/ViewState';
-import { asLabel } from '../../lib/paths';
+import { useAsnNames, type AsnNames } from '../../lib/asnNames';
 import { byTime, fmtDuration, fmtPct, fmtTime, minutesBetween, ms } from '../../lib/time';
 import { useAsync } from '../../lib/useAsync';
 import { EVENT_LABEL } from '../timeline/model';
 import { InfoTip } from '../../components/InfoTip';
 import { regionLabel } from '../../lib/regions';
+import { Fragment } from 'preact';
+import { ReportDraftPanel } from './ReportDraftPanel';
 
 /** Regions grouped into waves by the UTC date their window starts. */
 export function wavesOf(regions: Region[]): { id: string; regions: Region[] }[] {
@@ -29,6 +31,7 @@ export function ReportView() {
     (signal) => (wave ? Promise.all(wave.regions.map((r) => call('getRegionReport', { path: { regionId: r.id }, signal }))) : Promise.resolve([])),
     [wave?.id, regions.length],
   );
+  const names = useAsnNames(wave?.regions.map((r) => r.asn) ?? []);
 
   if (!regionsLoaded) return <ViewState kind="loading" title="Loading regions…" />;
   if (!wave) return <ViewState kind="empty" title="No windows in this campaign" />;
@@ -70,7 +73,12 @@ export function ReportView() {
           <WaveSummary reports={reports.data} />
           {reports.data.map((rep) => {
             const region = wave.regions.find((r) => r.id === rep.regionId)!;
-            return <RegionReport key={rep.regionId} region={region} report={rep} timelineHref={link('/timeline', { region: region.id, from: rep.window.start, to: rep.window.end })} />;
+            return (
+              <Fragment key={rep.regionId}>
+                <RegionReport region={region} report={rep} timelineHref={link('/timeline', { region: region.id, from: rep.window.start, to: rep.window.end })} names={names} />
+                <ReportDraftPanel region={region} />
+              </Fragment>
+            );
           })}
         </>
       )}
@@ -91,8 +99,8 @@ function WaveSummary({ reports }: { reports: api.ReportResponse[] }) {
         <div>
           <dt>Status</dt>
           <dd>
-            {complete ? '\u2713 Final' : '\u270e Draft'}
-            {!complete && <InfoTip text="Windows or settle periods are still running, so figures can change." label="draft status" />}
+            {complete ? '\u2713 Final' : '\u23f3 Provisional'}
+            {!complete && <InfoTip text="Windows or settle periods are still running, so figures can change." label="provisional status" />}
           </dd>
         </div>
         <div>
@@ -121,13 +129,15 @@ function WaveSummary({ reports }: { reports: api.ReportResponse[] }) {
   );
 }
 
-function RegionReport({ region, report, timelineHref }: { region: Region; report: api.ReportResponse; timelineHref: string }) {
+function RegionReport({ region, report, timelineHref, names }: { region: Region; report: api.ReportResponse; timelineHref: string; names: AsnNames }) {
   const { link } = useApp();
   return (
     <section class="card report-region" aria-labelledby={`rep-${region.id}`}>
       <h2 id={`rep-${region.id}`}>
-        {regionLabel(region)} \u00b7 {asLabel(region.asn)}{' '}
-        <span class="tag">{report.complete ? '\u2713 final' : '\u270e draft'}</span>
+        {regionLabel(region)}
+        {' \u00b7 '}
+        {names.label(region.asn)}{' '}
+        <span class="tag">{report.complete ? '\u2713 final' : '\u23f3 provisional'}</span>
       </h2>
       <p class="muted">
         Window {fmtTime(report.window.start)} to {fmtTime(report.window.end)}.{' '}

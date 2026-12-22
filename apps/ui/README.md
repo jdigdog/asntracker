@@ -30,6 +30,14 @@ test/                 view, state, accessibility, admin and scale tests
   `5m` up to 7 days, `1h` beyond); zooming requests the narrower range.
 - Admin screens are rendered from `/api/admin/_modules`; a new resource needs no UI change.
 - Every state has text or a glyph next to its colour.
+- Network names and roles come from `/api/asns` through the shell's session cache
+  (`src/lib/asnDirectory.ts`): each view asks once for every ASN it shows, requests in the same
+  tick are merged, at most 100 ASNs go in one call, and ASNs already known are not asked again.
+  Labels read "AS<n> name" where a name exists. Network colours follow the campaign role (region
+  ASN green, excluded and probe networks their own colour, transit networks distinct per view in order of first appearance; `src/lib/asnColours.ts`).
+- The mesh splits the API's `path_shifted` by `onRegionAsn`: "On new ASN" when the path crosses
+  the region ASN, "Shifted elsewhere" when its networks are known and do not include it, and
+  "Shifted, networks pending" when the path's networks are not known yet (`onRegionAsn` null).
 
 ## Bundle budget
 

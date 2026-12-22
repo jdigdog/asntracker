@@ -1,7 +1,7 @@
 import { call } from '../../api/client';
 import { useApp } from '../../app/context';
 import { ViewState } from '../../components/ViewState';
-import { asLabel } from '../../lib/paths';
+import { useAsnNames, type AsnNames } from '../../lib/asnNames';
 import { byTime, fmtDuration, fmtPct, fmtTime, MINUTE, toIso } from '../../lib/time';
 import { useAsync } from '../../lib/useAsync';
 import { EVENT_LABEL } from '../timeline/model';
@@ -16,6 +16,8 @@ export function IncidentDetail() {
   const { route, link, regions } = useApp();
   const id = route.segments[1]!;
   const r = useAsync((signal) => call('getIncident', { path: { incidentId: id }, signal }), [id]);
+  const sum = r.data?.incident.summary;
+  const names = useAsnNames(sum ? [...sum.originsBefore, ...sum.originsAfter, sum.region.asn] : [], !!r.data);
 
   if (r.status === 'error') return <ViewState kind="error" error={r.error} onRetry={r.reload} />;
   if (!r.data) return <ViewState kind="loading" title="Loading the incident…" />;
@@ -91,10 +93,10 @@ export function IncidentDetail() {
             <div>
               <dt>Origin</dt>
               <dd class="origin-flip">
-                <span>{s.originsBefore.map((a) => asnWithRole(a, s.region.asn)).join(', ') || 'none'}</span>
+                <span>{s.originsBefore.map((a) => asnWithRole(names, a, s.region.asn)).join(', ') || 'none'}</span>
                 <span aria-hidden="true">{'\u2192'}</span>
                 <span class="visually-hidden">became</span>
-                <span>{s.originsAfter.map((a) => asnWithRole(a, s.region.asn)).join(', ') || 'none'}</span>
+                <span>{s.originsAfter.map((a) => asnWithRole(names, a, s.region.asn)).join(', ') || 'none'}</span>
                 <InfoTip term="origin" label="origin" />
               </dd>
             </div>
@@ -111,7 +113,7 @@ export function IncidentDetail() {
                 Region ASN
                 <InfoTip term="regionAsn" label="region ASN" />
               </dt>
-              <dd>{asLabel(s.region.asn)}</dd>
+              <dd>{names.label(s.region.asn)}</dd>
             </div>
             <div>
               <dt>
@@ -217,7 +219,12 @@ export function IncidentDetail() {
   );
 }
 
-const asnWithRole = (asn: number, regionAsn: number) => (asn === regionAsn ? `${asLabel(asn)} (region ASN)` : asLabel(asn));
+/** "AS<n> name (role)": the incident's own region ASN, or the campaign role the directory gives. */
+function asnWithRole(names: AsnNames, asn: number, regionAsn: number): string {
+  const role = names.role(asn);
+  const tag = asn === regionAsn ? 'region ASN' : role === 'excluded_source' ? 'excluded network' : role === 'region' ? 'another region’s ASN' : null;
+  return tag ? `${names.label(asn)} (${tag})` : names.label(asn);
+}
 
 function ShareBar({ v }: { v: number | null }) {
   if (v === null) return null;

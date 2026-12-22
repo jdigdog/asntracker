@@ -566,10 +566,20 @@ details > summary {
   background: var(--state-unchanged-fill);
   color: var(--state-unchanged-ink);
 }
-.state-path_shifted.state-badge,
-.state-path_shifted a {
-  background: var(--state-path_shifted-fill);
-  color: var(--state-path_shifted-ink);
+.state-on_region_asn.state-badge,
+.state-on_region_asn a {
+  background: var(--state-on_region_asn-fill);
+  color: var(--state-on_region_asn-ink);
+}
+.state-shifted_elsewhere.state-badge,
+.state-shifted_elsewhere a {
+  background: var(--state-shifted_elsewhere-fill);
+  color: var(--state-shifted_elsewhere-ink);
+}
+.state-shifted_pending.state-badge,
+.state-shifted_pending a {
+  background: var(--state-shifted_pending-fill);
+  color: var(--state-shifted_pending-ink);
 }
 .state-degraded.state-badge,
 .state-degraded a {
@@ -1102,4 +1112,38 @@ del.as-removed {
   display: flex;
   align-items: baseline;
   gap: 0.2rem;
+}
+
+/* ---------- report draft ---------- */
+.draft-text {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.draft-status .tag {
+  margin-left: 0;
+  margin-right: 0.35rem;
+}
+.tag-approved {
+  background: var(--added-fill);
+  color: var(--added-ink);
+}
+.tag-draft {
+  border-style: dashed;
+}
+.tag-incomplete {
+  background: var(--changed-fill);
+  color: var(--changed-ink);
+}
+.approve-confirm {
+  border: 2px solid var(--warn);
+  border-radius: 6px;
+  padding: 0.5rem 0.75rem;
+}
+.approve-confirm p {
+  margin: 0 0 0.5rem;
+}
+@media print {
+  .report-draft {
+    break-before: page;
+  }
 }

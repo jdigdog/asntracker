@@ -1,0 +1,11 @@
+{
+ "_notes": [
+  "Synthetic narrator replies for the window-basic scenario's incidents (expected-incidents.json), in incident order.",
+  "good: every fact copied from the summary. corrupted: an invented time, ASN, prefix and count."
+ ],
+ "good": [
+  "At 17:03 UTC on 2027-01-09 the origin of 192.0.2.0/24 in Region A changed from AS64496 to AS64500, which reached 100% peer visibility. Metro A shifted path and saw peak loss of 33.3% for 4 minutes, while Metro B and Metro C shifted path without loss. The incident closed at 17:16:30 UTC after 13.5 minutes.",
+  "Between 17:40:30 UTC and 17:50:30 UTC Metro C could not reach Region A, with 100% loss for 2 minutes. The origin of 192.0.2.0/24 stayed AS64500 with full peer visibility."
+ ],
+ "corrupted": "At 17:05 UTC AS64999 replaced AS64496 for 198.51.100.0/24, affecting 7 sources in Region A."
+}

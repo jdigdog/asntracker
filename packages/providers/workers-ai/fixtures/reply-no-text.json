@@ -1,0 +1,8 @@
+{
+  "synthetic": true,
+  "description": "A reply without a response field (for example a tool-call reply): the adapter throws.",
+  "documentedShape": "https://developers.cloudflare.com/workers-ai/models/llama-3.1-8b-instruct/",
+  "context": { "summary": "scenarios/window-basic/expected-incidents.json#incidents/0/summary", "promptVersion": "incident-v1", "model": "test-model" },
+  "response": { "tool_calls": [] },
+  "expected": { "error": "NarratorError" }
+}

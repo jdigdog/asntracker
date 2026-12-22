@@ -1,0 +1,14 @@
+{
+  "synthetic": true,
+  "description": "Reply for the second window-basic incident: one source unreachable, origin unchanged. Wrapped in quotes, as models sometimes do.",
+  "documentedShape": "https://developers.cloudflare.com/workers-ai/models/llama-3.1-8b-instruct/",
+  "context": { "summary": "scenarios/window-basic/expected-incidents.json#incidents/1/summary", "promptVersion": "incident-v1", "model": "test-model" },
+  "response": {
+    "response": "\"Between 17:40:30 UTC and 17:50:30 UTC Metro C could not reach Region A, with 100% loss for 2 minutes. The origin of 192.0.2.0/24 stayed AS64500 with full peer visibility.\""
+  },
+  "expected": {
+    "text": "Between 17:40:30 UTC and 17:50:30 UTC Metro C could not reach Region A, with 100% loss for 2 minutes. The origin of 192.0.2.0/24 stayed AS64500 with full peer visibility.",
+    "model": "test-model",
+    "promptVersion": "incident-v1"
+  }
+}

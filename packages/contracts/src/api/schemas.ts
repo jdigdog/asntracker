@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { Asn, Cidr, Cursor, Id, IsoTimestamp, Json, RowId, pageOf } from '../common';
 import { ResourceDefinition } from '../admin/resource';
+import { AsnInfo } from '../domain/asn';
 import { AuditEntry, Role } from '../domain/audit';
 import { BgpState, CoverageGap } from '../domain/bgp';
 import { Campaign, Port, ProbeProtocol, ProbeType } from '../domain/campaign';
@@ -8,6 +9,7 @@ import { Event } from '../domain/event';
 import { AffectedSource, Incident } from '../domain/incident';
 import { Path } from '../domain/path';
 import { Region } from '../domain/region';
+import { ReportDraft } from '../domain/report';
 import { Sample } from '../domain/sample';
 import { Setting } from '../domain/settings';
 import { Source } from '../domain/source';
@@ -41,6 +43,9 @@ export const HealthResponse = z
   .meta({ id: 'HealthResponse' });
 export type HealthResponse = z.infer<typeof HealthResponse>;
 
+export const AsnListResponse = z.object({ items: z.array(AsnInfo) }).meta({ id: 'AsnListResponse' });
+export type AsnListResponse = z.infer<typeof AsnListResponse>;
+
 export const CampaignListResponse = z.object({ items: z.array(Campaign) }).meta({ id: 'CampaignListResponse' });
 export type CampaignListResponse = z.infer<typeof CampaignListResponse>;
 
@@ -63,6 +68,11 @@ export const MeshCell = z
     measuredAt: IsoTimestamp.nullable(),
     lossPct: z.number().nullable(),
     rttAvgMs: z.number().nullable(),
+    /**
+     * Whether the latest sample's AS path contains the cell's region ASN: true when it does,
+     * false when it does not, null when there is no reached sample with an AS path.
+     */
+    onRegionAsn: z.boolean().nullable(),
   })
   .meta({ id: 'MeshCell' });
 export type MeshCell = z.infer<typeof MeshCell>;
@@ -165,6 +175,9 @@ export const IncidentDetailResponse = z
   .object({ incident: Incident, events: z.array(Event) })
   .meta({ id: 'IncidentDetailResponse' });
 export type IncidentDetailResponse = z.infer<typeof IncidentDetailResponse>;
+
+export const ReportDraftResponse = z.object({ draft: ReportDraft }).meta({ id: 'ReportDraftResponse' });
+export type ReportDraftResponse = z.infer<typeof ReportDraftResponse>;
 
 export const ReportResponse = z
   .object({

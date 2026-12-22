@@ -26,6 +26,13 @@ export const TEST_SETTINGS: Settings = {
   'budget.globalping.hourly_cap': 480,
   'ai.narrator.model': 'test-model',
   'ai.narrator.enabled': false,
+  'ai.narrator.timeout_seconds': 30,
+  'ai.narrator.max_tokens': 256,
+  'ai.narrator.temperature': 0.2,
+  'ai.narrator.attempts': 2,
+  'ai.narrator.max_chars': 700,
+  'ai.report.wait_hours': 24,
+  'ai.report.check_days': 14,
   'api.max_range_hours': 168,
   'api.max_page_size': 500,
   'collect.fetch_delay_seconds': 60,
@@ -35,6 +42,11 @@ export const TEST_SETTINGS: Settings = {
   'admin.resolver.doh_url': null,
   'detect.loss.baseline_since': null,
   'detect.baseline.lookback_days': 14,
+  'enrich.own_state_max_age_minutes': 360,
+  'enrich.campaign_range_max_age_minutes': 5,
+  'enrich.lookup.origins_per_5min': 200,
+  'enrich.lookup.names_per_5min': 100,
+  'detect.baseline.min_enriched_samples': 48,
 };
 
 export const SOURCE = 'test:src:metro-a';
@@ -121,6 +133,7 @@ export function baseline(overrides: Partial<Baseline> = {}): Baseline {
     computedAt: '2027-01-01T00:00:00Z',
     frozen: false,
     asHashes: [],
+    pathBasis: 'enriched',
     lossPct: { p50: 0, p95: 0 },
     rttMs: { p50: 10, p95: 10 },
     sampleCount: 48,

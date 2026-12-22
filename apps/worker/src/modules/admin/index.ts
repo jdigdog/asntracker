@@ -27,13 +27,15 @@ import {
   type AdminResource,
   type HookContext,
 } from './resources';
+import { approveReportDraft } from './report-drafts';
 import { targetsResource } from './targets';
 
 /**
  * The admin module: everything under /api/admin. Every request needs a valid Access token and
  * the admin role (decided from access.admin_emails; see access.ts) before any route is matched.
  *
- * Fixed routes: _modules, audit-log, settings, config export/import. Everything else is served
+ * Fixed routes: _modules, audit-log, settings, config export/import, report-drafts approve
+ * (matched before the generic routes, so they never reach the resource layer). Everything else is served
  * by the generic resource layer for any registered resource:
  *   GET    /api/admin/<resource>                         list (filterable fields, cursor, limit)
  *   POST   /api/admin/<resource>                         create
@@ -87,6 +89,7 @@ export function createAdminModule(options: AdminModuleOptions = {}): WorkerModul
     putSetting: async ({ h, request, params }) => ok(await putSetting(params.key as string, request, h)),
     exportConfig: async ({ h }) => ok(await exportConfig(registry, h)),
     importConfig: async ({ h, request }) => ok(await importConfig(registry, request, h)),
+    approveReportDraft: async ({ h, params }) => ok(await approveReportDraft(h, params.regionId as string)),
   };
 
   const generic: { pattern: RoutePattern; handler: Handler }[] = [

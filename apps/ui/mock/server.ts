@@ -5,6 +5,7 @@ import {
   isSettingKey,
   parseSetting,
   type AffectedSource,
+  type AsnRole,
   type AuditAction,
   type BgpState,
   type CoverageGap,
@@ -13,6 +14,7 @@ import {
   type FieldSchema,
   type Hop,
   type Json,
+  type ReportDraft,
   type ResourceDefinition,
   type Role,
   type RouteSpec,
@@ -186,6 +188,7 @@ export function createMockServer(data: MockData, opts: MockServerOptions = {}): 
     const lookback = 2 * setting('cadence.baseline.mtr_minutes') * MINUTE;
     const shiftLookback = setting('api.max_range_hours') * HOUR;
     const regions = data.regions.filter((r) => r.campaignId === campaign.id);
+    const regionAsnOf = new Map(regions.map((r) => [r.id, r.asn]));
     const targets = data.targets.filter((t) => t.campaignId === campaign.id && t.state !== 'retired');
     const allSources = data.sources.filter((s) => s.campaignId === campaign.id);
     const sources = allSources.filter((s) => s.fallbackFor === null);
@@ -229,10 +232,47 @@ export function createMockServer(data: MockData, opts: MockServerOptions = {}): 
           const shifted = asHashOf(Number(shift.after.id));
           if (s.pathId === Number(shift.after.id) || (shifted !== null && asHashOf(s.pathId) === shifted)) state = 'path_shifted';
         }
-        cells.push({ sourceId: source.id, targetId: target.id, state, sampleId: s?.id ?? null, measuredAt: s?.measuredAt ?? null, lossPct: s?.lossPct ?? null, rttAvgMs: s?.rttAvgMs ?? null });
+        const onRegionAsn = regionAsnOnPath(s, regionAsnOf.get(target.regionId));
+        cells.push({ sourceId: source.id, targetId: target.id, state, sampleId: s?.id ?? null, measuredAt: s?.measuredAt ?? null, lossPct: s?.lossPct ?? null, rttAvgMs: s?.rttAvgMs ?? null, onRegionAsn });
       }
     }
     return { campaignId: campaign.id, at, sources, targets, regions, cells };
+  }
+
+  /**
+   * As the real API: whether the sample's AS path (ASNs of its answered hops) contains the
+   * region ASN; null when the sample did not reach the target or no hop has a known ASN.
+   */
+  function regionAsnOnPath(s: Sample | null, regionAsn: number | undefined): boolean | null {
+    if (!s || s.status !== 'ok' || s.reached !== true || s.pathId === null || regionAsn === undefined) return null;
+    const path = pathById(s.pathId);
+    const asns = (path?.hops ?? []).flatMap((h) => (h.answered && h.asn !== null ? [h.asn] : []));
+    if (asns.length === 0) return null;
+    return asns.includes(regionAsn);
+  }
+
+  /**
+   * ASN directory, like the real listAsns: distinct ASNs in request order, a role from the
+   * campaign's own data (first match wins), and a name. The mock's stand-in for the name lookup:
+   * a hop's enriched name or a source's network name when the fixtures carry one, the region's
+   * name for a region ASN, otherwise a made-up documentation name for even ASNs and null for odd
+   * ones (the real lookup leaves some names null too).
+   */
+  function asnDirectory(campaignId: string, list: string): api.AsnListResponse {
+    const campaign = data.campaigns.find((c) => c.id === campaignId);
+    if (!campaign) throw fail(400, 'bad_request', 'no such campaign');
+    const asns = [...new Set(list.split(',').map(Number))];
+    const roleSets: [AsnRole, Set<number>][] = [
+      ['region', new Set(data.regions.filter((r) => r.campaignId === campaign.id).map((r) => r.asn))],
+      ['excluded_source', new Set(campaign.excludedSourceAsns)],
+      ['probe_network', new Set(data.sources.filter((s) => s.campaignId === campaign.id).flatMap((s) => (s.asn === null ? [] : [s.asn])))],
+    ];
+    const names = new Map<number, string>();
+    for (const p of data.paths) for (const h of p.hops) if (h.asn !== null && h.asnName && !names.has(h.asn)) names.set(h.asn, h.asnName);
+    for (const s of data.sources) if (s.campaignId === campaign.id && s.asn !== null && s.networkName && !names.has(s.asn)) names.set(s.asn, s.networkName);
+    for (const r of data.regions) if (r.campaignId === campaign.id && !names.has(r.asn)) names.set(r.asn, `${r.name.toUpperCase().replace(/[^A-Z0-9]+/g, '-')}-NET`);
+    const nameOf = (asn: number) => names.get(asn) ?? (asn % 2 === 0 ? `EXAMPLE-NET-${asn}` : null);
+    return { items: asns.map((asn) => ({ asn, name: nameOf(asn), role: roleSets.find(([, set]) => set.has(asn))?.[0] ?? 'other' })) };
   }
 
   function cadenceMinutes(mode: Sample['mode']) {
@@ -394,6 +434,71 @@ export function createMockServer(data: MockData, opts: MockServerOptions = {}): 
       incidents,
       complete: Date.parse(data.now) >= end && incidents.every((i) => i.status === 'closed'),
     };
+  }
+
+  /**
+   * The region's report draft. The real ai module writes it once the settle period ends; the
+   * fixture scenarios stop inside their window, so the mock writes it on first read for any region
+   * whose window the scenario has reached (window start at or before now), from the same facts as
+   * the report. `complete` follows the real rule (settle over, every incident closed), so the
+   * fixture draft is incomplete. Regions whose window is still ahead answer 404, as the real API
+   * does before the draft exists.
+   */
+  function draftOr404(regionId: string): ReportDraft {
+    const region = regionOr404(regionId);
+    const stored = data.reportDrafts[region.id];
+    if (stored) return stored;
+    if (Date.parse(region.windowStart) > Date.parse(data.now)) throw fail(404, 'not_found', 'no report draft yet');
+    const rep = report(region.id);
+    const asn = `AS${region.asn}`;
+    const flipped = rep.prefixes.filter((p) => p.flipAt);
+    const timeline: ReportDraft['sections']['timeline'] = [
+      { at: region.windowStart, text: `Window opened for ${region.name}.` },
+      ...rep.prefixes.flatMap((p) => [
+        ...(p.flipAt ? [{ at: p.flipAt, text: `${asn} first seen in the AS_PATH for ${p.prefix}.` }] : []),
+        ...(p.fullVisibilityAt ? [{ at: p.fullVisibilityAt, text: `Every observing peer saw ${asn} as origin for ${p.prefix}.` }] : []),
+      ]),
+      ...rep.incidents.flatMap((i) => [
+        { at: i.openedAt, text: `Incident ${i.id} opened.` },
+        ...(i.closedAt ? [{ at: i.closedAt, text: `Incident ${i.id} closed.` }] : []),
+      ]),
+      { at: region.windowEnd, text: `Window closed for ${region.name}.` },
+    ].sort((a, b) => a.at.localeCompare(b.at));
+    const openQuestions = [
+      ...rep.prefixes.filter((p) => !p.flipAt).map((p) => `${p.prefix}: ${asn} not yet seen in any AS_PATH.`),
+      ...rep.prefixes.filter((p) => p.flipAt && !p.fullVisibilityAt).map((p) => `${p.prefix}: full visibility of ${asn} as origin not reached.`),
+      ...rep.incidents.filter((i) => i.status !== 'closed').map((i) => `Incident ${i.id} is still open.`),
+    ];
+    const summary = `${flipped.length} of ${rep.prefixes.length} prefixes of ${region.name} moved to ${asn}. ${rep.impactedSources.length} source${rep.impactedSources.length === 1 ? '' : 's'} saw an event; ${rep.incidents.length} incident${rep.incidents.length === 1 ? '' : 's'} opened. (Mock draft.)`;
+    const sections: ReportDraft['sections'] = { summary, timeline, impactBySource: rep.impactedSources, openQuestions };
+    const draft: ReportDraft = {
+      kind: 'report',
+      version: 1,
+      status: 'draft',
+      approvedBy: null,
+      approvedAt: null,
+      regionId: region.id,
+      campaignId: region.campaignId,
+      windowEnd: region.windowEnd,
+      generatedAt: data.now,
+      templateVersion: 'mock-report-v1',
+      complete: rep.complete,
+      input: { regionId: region.id, prefixes: rep.prefixes.length, incidents: rep.incidents.map((i) => i.id) },
+      sections,
+      markdown: draftMarkdown(region.name, sections),
+    };
+    data.reportDrafts[region.id] = draft;
+    return draft;
+  }
+
+  /** As the real module: approver from the caller, audited; approving twice is a no-op. */
+  function approveDraft(regionId: string): api.ReportDraftResponse {
+    const before = draftOr404(regionId);
+    if (before.status === 'approved') return { draft: before };
+    const draft: ReportDraft = { ...before, status: 'approved', approvedBy: options.user, approvedAt: data.now };
+    data.reportDrafts[before.regionId] = draft;
+    audit('update', 'report-drafts', before.regionId, { status: before.status }, { status: draft.status, approvedBy: draft.approvedBy, approvedAt: draft.approvedAt });
+    return { draft };
   }
 
   /** Cursor pagination over an in-memory list: the cursor is the offset. */
@@ -585,6 +690,7 @@ export function createMockServer(data: MockData, opts: MockServerOptions = {}): 
       const campaign = campaignOr404(String(p.campaignId));
       return { campaign, regions: data.regions.filter((r) => r.campaignId === campaign.id) };
     },
+    listAsns: (p) => asnDirectory(String(p.campaignId), String(p.asns)),
     getMesh: (p) => mesh(String(p.campaignId), p.at as string | undefined),
     getRegionTimeline: (p) => timeline(String(p.regionId), String(p.from), String(p.to), p.resolution as api.Resolution | undefined),
     getSamplePath: (p) => {
@@ -646,6 +752,8 @@ export function createMockServer(data: MockData, opts: MockServerOptions = {}): 
       return { incident, events: data.events.filter((e) => e.incidentId === incident.id) };
     },
     getRegionReport: (p) => report(String(p.regionId)),
+    getRegionReportDraft: (p) => ({ draft: draftOr404(String(p.regionId)) }),
+    approveReportDraft: (p) => approveDraft(String(p.regionId)),
     listAdminModules: () => ({ modules: data.modules }),
     // The real API serves targets through the generic list, so the same filters apply.
     listTargets: (p, _body, query) => listRows(moduleOr404('targets'), rowsOf('targets'), query, p),
@@ -769,4 +877,17 @@ export function createMockServer(data: MockData, opts: MockServerOptions = {}): 
   }
 
   return server;
+}
+
+/** Plain-text markdown of a draft, without an approval status line (as the contract says). */
+function draftMarkdown(regionName: string, s: ReportDraft['sections']): string {
+  const lines = [`# Post-window report: ${regionName}`, '', '## Summary', '', s.summary, '', '## Timeline (UTC)', ''];
+  for (const t of s.timeline) lines.push(`- ${t.at} ${t.text}`);
+  lines.push('', '## Impact by source', '');
+  if (s.impactBySource.length === 0) lines.push('No source saw an event.');
+  for (const a of s.impactBySource) lines.push(`- ${a.metro}: ${a.eventTypes.join(', ')}; peak loss ${a.peakLossPct ?? 0}%; ${a.durationMinutes} min`);
+  lines.push('', '## Open questions', '');
+  if (s.openQuestions.length === 0) lines.push('None.');
+  for (const q of s.openQuestions) lines.push(`- ${q}`);
+  return lines.join('\n') + '\n';
 }

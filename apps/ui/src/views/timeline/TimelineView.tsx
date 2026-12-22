@@ -5,7 +5,8 @@ import { call } from '../../api/client';
 import { useApp } from '../../app/context';
 import { Chart } from '../../components/Chart';
 import { ViewState } from '../../components/ViewState';
-import { asLabel, describePaths } from '../../lib/paths';
+import { asLabel, asPathOf, describePaths } from '../../lib/paths';
+import { useAsnNames, type AsnNames } from '../../lib/asnNames';
 import { chooseResolution } from '../../lib/resolution';
 import { byTime, fmtClock, fmtPct, fmtTime, HOUR, MINUTE, ms, toIso } from '../../lib/time';
 import { useAsync } from '../../lib/useAsync';
@@ -76,7 +77,7 @@ export function TimelineView() {
           <select value={region.id} onChange={(e) => go('/timeline', { region: (e.target as HTMLSelectElement).value })}>
             {regions.map((r) => (
               <option key={r.id} value={r.id}>
-                {regionLabel(r)} \u00b7 {asLabel(r.asn)}
+                {`${regionLabel(r)} \u00b7 ${asLabel(r.asn)}`}
               </option>
             ))}
           </select>
@@ -121,11 +122,10 @@ const MAX_DEFAULT_SPAN = 24 * HOUR;
 const pathCache = new Map<string, Path>();
 
 /**
- * Describes each distinct AS path in words. The timeline only carries a hash per sample, so one
- * sample per hash is fetched and its hops give the ASNs and their names. Each path is then named
- * by the networks that set it apart from the others ("via <ASN> <network name>").
+ * One hop path per distinct AS path. The timeline only carries a hash per sample, so one sample
+ * per hash is fetched and its hops give the ASNs (and enriched names). `ready` once settled.
  */
-function usePathText(model: TimelineModel): (hash: string | null) => string {
+function usePaths(model: TimelineModel): { paths: (readonly [string, Path | null])[]; ready: boolean } {
   const first = useMemo(() => {
     const m = new Map<string, number>();
     for (const lane of model.lanes) for (const p of lane.points) if (p.status === 'ok' && p.asHash && p.pathId !== null && !m.has(p.asHash)) m.set(p.asHash, p.sampleId);
@@ -150,7 +150,7 @@ function usePathText(model: TimelineModel): (hash: string | null) => string {
       ),
     [key],
   );
-  return useMemo(() => describePaths(paths.data ?? []), [paths.data]);
+  return { paths: paths.data ?? [], ready: paths.status !== 'loading' };
 }
 
 function TimelineBody({
@@ -166,9 +166,18 @@ function TimelineBody({
   loading: boolean;
   onZoom: (z: { start: number; end: number }) => void;
 }) {
-  const { theme, link, go } = useApp();
-  const pathText = usePathText(model);
-  const option = useMemo(() => timelineOption(data, model, theme, { pathText, regionAsn }), [data, model, theme, pathText, regionAsn]);
+  const { theme, link, go, campaign } = useApp();
+  const { paths, ready } = usePaths(model);
+  // Origins, the region ASN and every network on the lanes' paths, named in one directory call
+  // once the paths are in.
+  const asns = useMemo(() => [regionAsn, ...model.originAsns, ...paths.flatMap(([, p]) => asPathOf(p?.hops ?? []))], [regionAsn, model.originAsns, paths]);
+  const names = useAsnNames(asns, ready);
+  // Each path named by the networks that set it apart from the others ("via <ASN> <name>").
+  const pathText = useMemo(() => describePaths(paths, (a) => names.name(a)), [paths, names]);
+  const option = useMemo(
+    () => timelineOption(data, model, theme, { pathText, regionAsn, names, excludedAsns: campaign.excludedSourceAsns }),
+    [data, model, theme, pathText, regionAsn, names, campaign.excludedSourceAsns],
+  );
   const empty = model.lanes.length === 0 && data.bgpLane.states.length === 0 && data.events.length === 0;
   if (empty) {
     return (
@@ -211,7 +220,7 @@ function TimelineBody({
       <EventsTable events={data.events} model={model} />
       <section aria-labelledby="lanes-heading">
         <h2 id="lanes-heading">Lanes as text</h2>
-        <BgpSummary model={model} data={data} regionAsn={regionAsn} />
+        <BgpSummary model={model} data={data} regionAsn={regionAsn} names={names} />
         {model.lanes.map((lane) => (
           <details key={lane.key} class="lane-details" open={lane.selected}>
             <summary>
@@ -324,7 +333,7 @@ function PathLegend({ model, pathText }: { model: TimelineModel; pathText: (hash
   );
 }
 
-function BgpSummary({ model, data, regionAsn }: { model: TimelineModel; data: api.TimelineResponse; regionAsn: number }) {
+function BgpSummary({ model, data, regionAsn, names }: { model: TimelineModel; data: api.TimelineResponse; regionAsn: number; names: AsnNames }) {
   const ann = data.bgpLane.updateBuckets.reduce((s, b) => s + b.announcements, 0);
   const wd = data.bgpLane.updateBuckets.reduce((s, b) => s + b.withdrawals, 0);
   return (
@@ -346,7 +355,7 @@ function BgpSummary({ model, data, regionAsn }: { model: TimelineModel; data: ap
             <tr key={`${c.prefix}-${c.at}`}>
               <td>{fmtTime(c.at)}</td>
               <td>{c.prefix}</td>
-              <td>{c.origins.map((o) => `${asLabel(o.asn)}${o.asn === regionAsn ? ' (region ASN)' : ''} ${Math.round(o.peerShare * 100)}%`).join(', ') || 'none'}</td>
+              <td>{c.origins.map((o) => `${names.label(o.asn)}${o.asn === regionAsn ? ' (region ASN)' : ''} ${Math.round(o.peerShare * 100)}%`).join(', ') || 'none'}</td>
             </tr>
           ))}
         </tbody>
