@@ -173,12 +173,10 @@ function MeshGrid({ data }: { data: api.MeshResponse }) {
               const r = regions.get(t.regionId);
               return (
                 <th scope="col" key={t.id} class="mesh-col">
-                  <span class="mesh-col-region">
-                    {r ? `${regionLabel(r)} \u00b7 AS${r.asn}` : t.regionId}
-                  </span>
                   <span class="mesh-col-host" title={t.host}>
-                    {t.label ?? t.host}
+                    {r ? regionLabel(r) : (t.label ?? t.host)}
                   </span>
+                  {r && t.label && t.label !== r.name && <span class="mesh-col-region">{t.label}</span>}
                   {regionInWindow(r, data.at) && (
 <span class="tag tag-window">in window</span>
                   )}

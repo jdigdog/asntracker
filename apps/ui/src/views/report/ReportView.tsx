@@ -134,13 +134,11 @@ function RegionReport({ region, report, timelineHref, names }: { region: Region;
   return (
     <section class="card report-region" aria-labelledby={`rep-${region.id}`}>
       <h2 id={`rep-${region.id}`}>
-        {regionLabel(region)}
-        {' \u00b7 '}
-        {names.label(region.asn)}{' '}
+        {regionLabel(region)}{' '}
         <span class="tag">{report.complete ? '\u2713 final' : '\u23f3 provisional'}</span>
       </h2>
       <p class="muted">
-        Window {fmtTime(report.window.start)} to {fmtTime(report.window.end)}.{' '}
+        Moves to {names.label(region.asn)}. Window {fmtTime(report.window.start)} to {fmtTime(report.window.end)}.{' '}
         <a class="no-print" href={timelineHref}>
           Open timeline
         </a>

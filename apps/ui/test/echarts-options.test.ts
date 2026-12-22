@@ -6,6 +6,7 @@ import { createMockServer } from '../mock/server';
 import { THEMES } from '../src/theme/tokens';
 import { sankeyOption } from '../src/views/drill/DrillView';
 import { scrubberOption } from '../src/views/mesh/Scrubber';
+import { regionLabel } from '../src/lib/regions';
 import { buildModel } from '../src/views/timeline/model';
 import { timelineOption, timelineHeight } from '../src/views/timeline/options';
 import type { api } from '@routemon/contracts';
@@ -37,7 +38,7 @@ describe('ECharts renders the view options', () => {
     });
 
     it(`scrubber and sankey (${theme.name})`, async () => {
-      expect(render(scrubberOption(theme, new Date(Date.parse(data.now) - 10 * 3_600_000).toISOString(), data.now, data.now, data.regions), 74)).toContain(region.name);
+      expect(render(scrubberOption(theme, new Date(Date.parse(data.now) - 10 * 3_600_000).toISOString(), data.now, data.now, data.regions), 74)).toContain(regionLabel(region));
       const prefix = data.watchedPrefixes[0]!.prefix;
       const res = await server.handle({ method: 'GET', url: `/api/bgp/as-paths?prefix=${encodeURIComponent(prefix)}&from=${region.windowStart}&to=${region.windowEnd}` });
       expect(render(sankeyOption(res.body as api.AsPathsResponse, theme), 300)).toContain(`AS${region.asn}`);
