@@ -77,7 +77,7 @@ export function TimelineView() {
           <select value={region.id} onChange={(e) => go('/timeline', { region: (e.target as HTMLSelectElement).value })}>
             {regions.map((r) => (
               <option key={r.id} value={r.id}>
-                {regionLabel(r)} \u00b7 {asLabel(r.asn)}
+                {`${regionLabel(r)} \u00b7 ${asLabel(r.asn)}`}
               </option>
             ))}
           </select>

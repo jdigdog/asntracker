@@ -31,8 +31,12 @@ export interface Operations {
   getIncident: { method: 'get'; path: '/api/incidents/{incidentId}'; admin: false; status: 200; pathParams: { incidentId: string }; query: Record<string, never>; body: never; response: z.output<typeof api.IncidentDetailResponse> };
   /** Post-window report data for a region. */
   getRegionReport: { method: 'get'; path: '/api/regions/{regionId}/report'; admin: false; status: 200; pathParams: { regionId: string }; query: Record<string, never>; body: never; response: z.output<typeof api.ReportResponse> };
+  /** The post-window report draft for the region's current window. 404 until the ai module has written it. */
+  getRegionReportDraft: { method: 'get'; path: '/api/regions/{regionId}/report/draft'; admin: false; status: 200; pathParams: { regionId: string }; query: Record<string, never>; body: never; response: z.output<typeof api.ReportDraftResponse> };
   /** Registered admin resources and their field schemas. */
   listAdminModules: { method: 'get'; path: '/api/admin/_modules'; admin: true; status: 200; pathParams: Record<string, never>; query: Record<string, never>; body: never; response: z.output<typeof api.ModulesResponse> };
+  /** Approve the region's current report draft. Sets status, approvedBy (the caller) and approvedAt; audited. Approving twice is a no-op. */
+  approveReportDraft: { method: 'post'; path: '/api/admin/report-drafts/{regionId}/approve'; admin: true; status: 200; pathParams: { regionId: string }; query: Record<string, never>; body: never; response: z.output<typeof api.ReportDraftResponse> };
   /** List targets. */
   listTargets: { method: 'get'; path: '/api/admin/targets'; admin: true; status: 200; pathParams: Record<string, never>; query: { regionId?: string; state?: "learning" | "active" | "retired"; cursor?: string; limit?: number }; body: never; response: z.output<typeof api.TargetPage> };
   /** Create a target. New targets start in learning. */
@@ -77,7 +81,9 @@ export const OPERATIONS: { readonly [K in OperationId]: { method: Operations[K][
   listIncidents: { method: 'get', path: '/api/incidents', admin: false, status: 200 },
   getIncident: { method: 'get', path: '/api/incidents/{incidentId}', admin: false, status: 200 },
   getRegionReport: { method: 'get', path: '/api/regions/{regionId}/report', admin: false, status: 200 },
+  getRegionReportDraft: { method: 'get', path: '/api/regions/{regionId}/report/draft', admin: false, status: 200 },
   listAdminModules: { method: 'get', path: '/api/admin/_modules', admin: true, status: 200 },
+  approveReportDraft: { method: 'post', path: '/api/admin/report-drafts/{regionId}/approve', admin: true, status: 200 },
   listTargets: { method: 'get', path: '/api/admin/targets', admin: true, status: 200 },
   createTarget: { method: 'post', path: '/api/admin/targets', admin: true, status: 201 },
   getTarget: { method: 'get', path: '/api/admin/targets/{targetId}', admin: true, status: 200 },

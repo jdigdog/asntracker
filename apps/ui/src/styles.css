@@ -1113,3 +1113,37 @@ del.as-removed {
   align-items: baseline;
   gap: 0.2rem;
 }
+
+/* ---------- report draft ---------- */
+.draft-text {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.draft-status .tag {
+  margin-left: 0;
+  margin-right: 0.35rem;
+}
+.tag-approved {
+  background: var(--added-fill);
+  color: var(--added-ink);
+}
+.tag-draft {
+  border-style: dashed;
+}
+.tag-incomplete {
+  background: var(--changed-fill);
+  color: var(--changed-ink);
+}
+.approve-confirm {
+  border: 2px solid var(--warn);
+  border-radius: 6px;
+  padding: 0.5rem 0.75rem;
+}
+.approve-confirm p {
+  margin: 0 0 0.5rem;
+}
+@media print {
+  .report-draft {
+    break-before: page;
+  }
+}

@@ -14,6 +14,7 @@ import {
   type FieldSchema,
   type Hop,
   type Json,
+  type ReportDraft,
   type ResourceDefinition,
   type Role,
   type RouteSpec,
@@ -435,6 +436,71 @@ export function createMockServer(data: MockData, opts: MockServerOptions = {}): 
     };
   }
 
+  /**
+   * The region's report draft. The real ai module writes it once the settle period ends; the
+   * fixture scenarios stop inside their window, so the mock writes it on first read for any region
+   * whose window the scenario has reached (window start at or before now), from the same facts as
+   * the report. `complete` follows the real rule (settle over, every incident closed), so the
+   * fixture draft is incomplete. Regions whose window is still ahead answer 404, as the real API
+   * does before the draft exists.
+   */
+  function draftOr404(regionId: string): ReportDraft {
+    const region = regionOr404(regionId);
+    const stored = data.reportDrafts[region.id];
+    if (stored) return stored;
+    if (Date.parse(region.windowStart) > Date.parse(data.now)) throw fail(404, 'not_found', 'no report draft yet');
+    const rep = report(region.id);
+    const asn = `AS${region.asn}`;
+    const flipped = rep.prefixes.filter((p) => p.flipAt);
+    const timeline: ReportDraft['sections']['timeline'] = [
+      { at: region.windowStart, text: `Window opened for ${region.name}.` },
+      ...rep.prefixes.flatMap((p) => [
+        ...(p.flipAt ? [{ at: p.flipAt, text: `${asn} first seen in the AS_PATH for ${p.prefix}.` }] : []),
+        ...(p.fullVisibilityAt ? [{ at: p.fullVisibilityAt, text: `Every observing peer saw ${asn} as origin for ${p.prefix}.` }] : []),
+      ]),
+      ...rep.incidents.flatMap((i) => [
+        { at: i.openedAt, text: `Incident ${i.id} opened.` },
+        ...(i.closedAt ? [{ at: i.closedAt, text: `Incident ${i.id} closed.` }] : []),
+      ]),
+      { at: region.windowEnd, text: `Window closed for ${region.name}.` },
+    ].sort((a, b) => a.at.localeCompare(b.at));
+    const openQuestions = [
+      ...rep.prefixes.filter((p) => !p.flipAt).map((p) => `${p.prefix}: ${asn} not yet seen in any AS_PATH.`),
+      ...rep.prefixes.filter((p) => p.flipAt && !p.fullVisibilityAt).map((p) => `${p.prefix}: full visibility of ${asn} as origin not reached.`),
+      ...rep.incidents.filter((i) => i.status !== 'closed').map((i) => `Incident ${i.id} is still open.`),
+    ];
+    const summary = `${flipped.length} of ${rep.prefixes.length} prefixes of ${region.name} moved to ${asn}. ${rep.impactedSources.length} source${rep.impactedSources.length === 1 ? '' : 's'} saw an event; ${rep.incidents.length} incident${rep.incidents.length === 1 ? '' : 's'} opened. (Mock draft.)`;
+    const sections: ReportDraft['sections'] = { summary, timeline, impactBySource: rep.impactedSources, openQuestions };
+    const draft: ReportDraft = {
+      kind: 'report',
+      version: 1,
+      status: 'draft',
+      approvedBy: null,
+      approvedAt: null,
+      regionId: region.id,
+      campaignId: region.campaignId,
+      windowEnd: region.windowEnd,
+      generatedAt: data.now,
+      templateVersion: 'mock-report-v1',
+      complete: rep.complete,
+      input: { regionId: region.id, prefixes: rep.prefixes.length, incidents: rep.incidents.map((i) => i.id) },
+      sections,
+      markdown: draftMarkdown(region.name, sections),
+    };
+    data.reportDrafts[region.id] = draft;
+    return draft;
+  }
+
+  /** As the real module: approver from the caller, audited; approving twice is a no-op. */
+  function approveDraft(regionId: string): api.ReportDraftResponse {
+    const before = draftOr404(regionId);
+    if (before.status === 'approved') return { draft: before };
+    const draft: ReportDraft = { ...before, status: 'approved', approvedBy: options.user, approvedAt: data.now };
+    data.reportDrafts[before.regionId] = draft;
+    audit('update', 'report-drafts', before.regionId, { status: before.status }, { status: draft.status, approvedBy: draft.approvedBy, approvedAt: draft.approvedAt });
+    return { draft };
+  }
+
   /** Cursor pagination over an in-memory list: the cursor is the offset. */
   function page<T>(items: T[], cursor: unknown, limit: unknown): { items: T[]; nextCursor: string | null } {
     const start = typeof cursor === 'string' ? Number(cursor) || 0 : 0;
@@ -686,6 +752,8 @@ export function createMockServer(data: MockData, opts: MockServerOptions = {}): 
       return { incident, events: data.events.filter((e) => e.incidentId === incident.id) };
     },
     getRegionReport: (p) => report(String(p.regionId)),
+    getRegionReportDraft: (p) => ({ draft: draftOr404(String(p.regionId)) }),
+    approveReportDraft: (p) => approveDraft(String(p.regionId)),
     listAdminModules: () => ({ modules: data.modules }),
     // The real API serves targets through the generic list, so the same filters apply.
     listTargets: (p, _body, query) => listRows(moduleOr404('targets'), rowsOf('targets'), query, p),
@@ -809,4 +877,17 @@ export function createMockServer(data: MockData, opts: MockServerOptions = {}): 
   }
 
   return server;
+}
+
+/** Plain-text markdown of a draft, without an approval status line (as the contract says). */
+function draftMarkdown(regionName: string, s: ReportDraft['sections']): string {
+  const lines = [`# Post-window report: ${regionName}`, '', '## Summary', '', s.summary, '', '## Timeline (UTC)', ''];
+  for (const t of s.timeline) lines.push(`- ${t.at} ${t.text}`);
+  lines.push('', '## Impact by source', '');
+  if (s.impactBySource.length === 0) lines.push('No source saw an event.');
+  for (const a of s.impactBySource) lines.push(`- ${a.metro}: ${a.eventTypes.join(', ')}; peak loss ${a.peakLossPct ?? 0}%; ${a.durationMinutes} min`);
+  lines.push('', '## Open questions', '');
+  if (s.openQuestions.length === 0) lines.push('None.');
+  for (const q of s.openQuestions) lines.push(`- ${q}`);
+  return lines.join('\n') + '\n';
 }
