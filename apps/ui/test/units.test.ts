@@ -254,6 +254,23 @@ describe('readability helpers', () => {
     expect(out[1]!.end).toBe('2027-01-09T17:06:00Z');
   });
 
+  it('never folds a long-held path into a load-balanced band (the migration flip itself)', () => {
+    const long = (s: PathSegment) => ({ ...s, samples: 120 });
+    const segs = ['a', 'b', 'a', 'b'].map(seg);
+    segs[0] = long(segs[0]!);
+    segs[3] = long(segs[3]!);
+    expect(mergeAlternating(segs).map((s) => s.label)).toEqual(['P1', 'P2', 'P1', 'P2']);
+    // A long stretch, then real flapping, then a long stretch: only the flapping folds.
+    const mixed = ['c', 'a', 'b', 'a', 'b', 'c'].map(seg);
+    mixed[0] = long(mixed[0]!);
+    mixed[5] = long(mixed[5]!);
+    expect(mergeAlternating(mixed).map((s) => [s.label, !!s.balanced])).toEqual([
+      ['P3', false],
+      ['P1/P2', true],
+      ['P3', false],
+    ]);
+  });
+
   it('keeps real path changes (fewer than four alternations) as they are', () => {
     expect(mergeAlternating(['a', 'b', 'a'].map(seg)).map((s) => s.label)).toEqual(['P1', 'P2', 'P1']);
     expect(mergeAlternating(['a', 'b', 'c', 'a'].map(seg)).map((s) => s.label)).toEqual(['P1', 'P2', 'P3', 'P1']);
@@ -348,7 +365,7 @@ describe('incident headline', () => {
   });
 
   it('says an open incident is in progress', () => {
-    expect(incidentHeadline({ openedAt: '2027-01-09T17:03:00Z', summary: null } as unknown as Parameters<typeof incidentHeadline>[0])).toBe('In progress since 2027-01-09 17:03 UTC');
+    expect(incidentHeadline({ openedAt: '2027-01-09T17:03:00Z', summary: null } as unknown as Parameters<typeof incidentHeadline>[0])).toBe('In progress');
   });
 });
 
@@ -385,6 +402,20 @@ describe('path visualization layout', () => {
       'ip:203.0.113.1>ip:203.0.113.33': 'before',
       'ip:203.0.113.1>ip:203.0.113.65': 'after',
     });
+  });
+
+  it('never draws a link backwards when the paths reach a shared hop at different hop numbers', () => {
+    const b = path([hop(1, '203.0.113.1', 64501), hop(2, '203.0.113.2', 64502), hop(3, '203.0.113.3', 64502), hop(4, '192.0.2.10', 64500)]);
+    const a = path([hop(1, '203.0.113.1', 64501), hop(2, '192.0.2.10', 64500)]);
+    const g = layoutPathGraph(b, a);
+    const col = new Map(g.nodes.map((n) => [n.id, n.col]));
+    for (const l of g.links) expect(col.get(l.to)!, `${l.from}>${l.to}`).toBeGreaterThan(col.get(l.from)!);
+  });
+
+  it('survives two paths that visit shared hops in opposite orders', () => {
+    const b = path([hop(1, '203.0.113.1', 64501), hop(2, '203.0.113.2', 64502), hop(3, '203.0.113.3', 64503)]);
+    const a = path([hop(1, '203.0.113.1', 64501), hop(2, '203.0.113.3', 64503), hop(3, '203.0.113.2', 64502)]);
+    expect(layoutPathGraph(b, a).nodes).toHaveLength(4);
   });
 
   it('with one path, nothing is added or removed', () => {

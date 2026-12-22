@@ -1,3 +1,5 @@
+import { FIVE_MIN_MAX_DAYS, RAW_MAX_HOURS } from './resolution';
+
 /**
  * Plain-language definitions for the terms of art the UI shows. One place, so a tooltip, a
  * legend and the report always explain a term the same way.
@@ -20,7 +22,7 @@ export const GLOSSARY = {
   unresolved: 'Hops that did not answer the probe. Usually the cloud provider’s internal network; not counted as loss.',
   ttl: 'Hop number: how many routers away from the probe this address is.',
   learning: 'The target is new. Samples are collected but no events are raised until it has a baseline.',
-  resolution: 'How finely samples are bucketed: raw (every sample) up to 24 h, 5-minute buckets up to 7 days, hourly beyond.',
+  resolution: `How finely samples are bucketed: raw (every sample) up to ${RAW_MAX_HOURS} h, 5-minute buckets up to ${FIVE_MIN_MAX_DAYS} days, hourly beyond.`,
   peakLoss: 'Highest packet loss seen by any affected source during the incident.',
   impact: 'Whether any probe saw loss, extra latency or failed to reach the target during the incident.',
   sankey: 'Each band is a set of AS_PATHs seen by route collectors. Left is the collector’s peer, right is the origin.',

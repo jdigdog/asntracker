@@ -7,7 +7,7 @@ export interface GraphNode {
   id: string;
   kind: 'source' | 'hop' | 'silent';
   side: Side;
-  /** Column after compaction (0 is the probe). */
+  /** Column after compaction (0 is the probe); always right of every node linking into it. */
   col: number;
   /** 0: only in the before path, 1: shared (or the only path), 2: only in the after path. */
   row: 0 | 1 | 2;
@@ -67,7 +67,7 @@ function stops(path: Path): Stop[] {
  * Lays the before and after hop paths out as one graph, the way a path visualization reads:
  * hops both paths share sit on the middle row, hops only the old path used sit above (removed),
  * hops only the new path uses sit below (added). Columns follow hop number (TTL), compacted so
- * a silent run takes one column.
+ * a silent run takes one column; a node always sits right of every node that links into it.
  */
 export function layoutPathGraph(before: Path | null, after: Path | null): PathGraph {
   const compare = !!before && !!after;
@@ -120,9 +120,25 @@ export function layoutPathGraph(before: Path | null, after: Path | null): PathGr
     n.row = n.side === 'both' ? 1 : n.side === 'before' ? 0 : 2;
     if (!compare) for (const l of links.values()) l.side = 'both';
   }
-  const keys = [...new Set(all.map((n) => n.ttlFrom))].sort((a, b) => a - b);
+  // Start from hop number, then push every node right of whatever links into it, so no link runs
+  // backwards when the two paths reach a shared address at different hop numbers. Bounded passes
+  // keep a cycle (two paths visiting shared hops in opposite orders) from looping.
+  const level = new Map(all.map((n) => [n.id, n.ttlFrom]));
+  const linkList = [...links.values()];
+  for (let pass = 0; pass < all.length; pass++) {
+    let changed = false;
+    for (const l of linkList) {
+      const need = level.get(l.from)! + 1;
+      if (level.get(l.to)! < need) {
+        level.set(l.to, need);
+        changed = true;
+      }
+    }
+    if (!changed) break;
+  }
+  const keys = [...new Set(level.values())].sort((a, b) => a - b);
   const colOf = new Map(keys.map((k, i) => [k, i]));
-  for (const n of all) n.col = colOf.get(n.ttlFrom)!;
+  for (const n of all) n.col = colOf.get(level.get(n.id)!)!;
   const rowsUsed = ([0, 1, 2] as const).filter((r) => all.some((n) => n.row === r));
   return { nodes: all, links: [...links.values()], cols: keys.length, compare, rowsUsed };
 }

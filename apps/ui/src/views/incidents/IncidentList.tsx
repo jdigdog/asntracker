@@ -8,6 +8,7 @@ import { fmtDuration, fmtPct, fmtTime, ms, toIso } from '../../lib/time';
 import { EVENT_LABEL } from '../timeline/model';
 import { incidentHeadline } from './headline';
 import { InfoTip } from '../../components/InfoTip';
+import { regionLabel } from '../../lib/regions';
 
 const PAGE = 25;
 
@@ -64,7 +65,7 @@ export function IncidentList() {
     }
   };
 
-  const regionName = new Map(regions.map((r) => [r.id, r.name]));
+  const regionName = new Map(regions.map((r) => [r.id, regionLabel(r)]));
   const firstWindow = regions.length ? Math.min(...regions.map((r) => ms(r.windowStart))) : null;
   const beforeWindows = firstWindow !== null && ms(now) < firstWindow;
 
@@ -79,7 +80,7 @@ export function IncidentList() {
               <option value="">All regions</option>
               {regions.map((r) => (
                 <option key={r.id} value={r.id}>
-                  {r.name}
+                  {regionLabel(r)}
                 </option>
               ))}
             </select>

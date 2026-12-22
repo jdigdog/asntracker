@@ -1,7 +1,9 @@
 import type { Path } from '@routemon/contracts';
-import { useMemo, useState } from 'preact/hooks';
+import { useMemo, useRef, useState } from 'preact/hooks';
 import { InfoTip } from '../../components/InfoTip';
-import { asLabel, asPathOf } from '../../lib/paths';
+import { placeCard, useDismiss, type CardPlacement } from '../../lib/floating';
+import { asLabel, asnPaletteIndex, asPathOf } from '../../lib/paths';
+import { THEMES } from '../../theme/tokens';
 import { layoutPathGraph, type GraphNode, type Side } from '../../lib/pathGraph';
 import { fmtMs, fmtPct } from '../../lib/time';
 
@@ -11,8 +13,8 @@ const PAD_X = 48;
 const PAD_Y = 34;
 const R = 13;
 
-/** Stable colour per network, shared with the Sankey (asn mod the path palette). */
-export const asnColour = (asn: number | null) => (asn === null ? 'var(--text-muted)' : `var(--path-${asn % 8})`);
+/** Stable colour per network, the same slot the Sankey uses (both themes have equal palettes). */
+export const asnColour = (asn: number | null) => (asn === null ? 'var(--text-muted)' : `var(--path-${asnPaletteIndex(asn, THEMES.light.paths.length)})`);
 
 const SIDE_TEXT: Record<Side, string> = {
   both: 'In both paths',
@@ -45,7 +47,19 @@ function nodeLabel(n: GraphNode, compare: boolean): string {
  */
 export function PathGraph({ before, after }: { before: Path | null; after: Path | null }) {
   const g = useMemo(() => layoutPathGraph(before, after), [before, after]);
-  const [card, setCard] = useState<{ n: GraphNode; x: number; y: number } | null>(null);
+  const [card, setCard] = useState<{ n: GraphNode; place: CardPlacement } | null>(null);
+  // Roving focus: one tab stop for the graph, arrow keys move along it in reading order.
+  const order = useMemo(() => [...g.nodes].sort((a, b) => a.col - b.col || a.row - b.row), [g]);
+  const [active, setActive] = useState(0);
+  const svg = useRef<SVGSVGElement>(null);
+  const onKeyDown = (e: KeyboardEvent) => {
+    const step: Record<string, number> = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 };
+    const next = e.key === 'Home' ? 0 : e.key === 'End' ? order.length - 1 : step[e.key] !== undefined ? active + step[e.key]! : -1;
+    if (next < 0 || next >= order.length) return;
+    e.preventDefault();
+    setActive(next);
+    svg.current?.querySelector<SVGGElement>(`[data-node="${CSS.escape(order[next]!.id)}"]`)?.focus();
+  };
   const rowY = new Map(g.rowsUsed.map((r, i) => [r, PAD_Y + i * ROW_H]));
   const pos = new Map(g.nodes.map((n) => [n.id, { x: PAD_X + n.col * COL_W, y: rowY.get(n.row)! }]));
   const width = PAD_X * 2 + Math.max(0, g.cols - 1) * COL_W;
@@ -66,11 +80,9 @@ export function PathGraph({ before, after }: { before: Path | null; after: Path 
     return [...m];
   }, [before, after, g.compare]);
 
-  const show = (n: GraphNode, el: Element) => {
-    const r = el.getBoundingClientRect();
-    setCard({ n, x: r.left + r.width / 2, y: r.bottom + 6 });
-  };
+  const show = (n: GraphNode, el: Element) => setCard({ n, place: placeCard(el.getBoundingClientRect(), { height: 200 }) });
   const hide = () => setCard(null);
+  useDismiss(!!card, hide);
 
   return (
     <section class="path-graph" aria-labelledby="path-graph-h">
@@ -85,7 +97,15 @@ export function PathGraph({ before, after }: { before: Path | null; after: Path 
         </p>
       )}
       <div class="path-graph-scroll">
-        <svg width={width} height={height} viewBox={`0 0 ${width} ${height}`} role="group" aria-label={`Path visualization, ${g.nodes.length} nodes. The hop tables below list the same hops.`}>
+        <svg
+          ref={svg}
+          width={width}
+          height={height}
+          viewBox={`0 0 ${width} ${height}`}
+          role="group"
+          aria-label={`Path visualization, ${g.nodes.length} nodes; arrow keys move between them. The hop tables below list the same hops.`}
+          onKeyDown={onKeyDown}
+        >
           {g.links.map((l) => {
             const a = pos.get(l.from)!;
             const b = pos.get(l.to)!;
@@ -109,14 +129,16 @@ export function PathGraph({ before, after }: { before: Path | null; after: Path 
                 key={n.id}
                 class={`pg-node pg-node-${n.kind} pg-side-${n.side}`}
                 transform={`translate(${p.x} ${p.y})`}
-                tabIndex={0}
+                data-node={n.id}
+                tabindex={order[active]?.id === n.id ? 0 : -1}
                 role="img"
                 aria-label={nodeLabel(n, g.compare)}
                 onMouseEnter={(e) => show(n, e.currentTarget)}
                 onMouseLeave={hide}
-                onFocus={(e) => show(n, e.currentTarget)}
+                onFocus={(e) => (setActive(order.indexOf(n)), show(n, e.currentTarget))}
                 onBlur={hide}
               >
+                <circle r={R + 6} class="pg-focus-ring" />
                 {n.kind === 'silent' ? (
                   <rect x={-R} y={-R} width={R * 2} height={R * 2} rx={4} class="pg-silent" />
                 ) : (
@@ -156,7 +178,7 @@ export function PathGraph({ before, after }: { before: Path | null; after: Path 
           ))}
         </ul>
       )}
-      {card && <NodeCard n={card.n} compare={g.compare} style={{ left: `${card.x}px`, top: `${card.y}px`, transform: 'translateX(-50%)' }} />}
+      {card && <NodeCard n={card.n} compare={g.compare} style={card.place} />}
     </section>
   );
 }

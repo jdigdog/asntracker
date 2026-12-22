@@ -4,12 +4,13 @@ import { call } from '../../api/client';
 import { useApp } from '../../app/context';
 import { Chart } from '../../components/Chart';
 import { ViewState } from '../../components/ViewState';
-import { asLabel, asPathOf, diffPaths, groupHops, type PathDiff } from '../../lib/paths';
+import { asLabel, asnPaletteIndex, asPathOf, diffPaths, groupHops, type PathDiff } from '../../lib/paths';
 import { fmtMs, fmtPct, fmtTime, MINUTE, toIso } from '../../lib/time';
 import { useAsync } from '../../lib/useAsync';
 import type { Theme } from '../../theme/tokens';
 import { EVENT_LABEL } from '../timeline/model';
 import { InfoTip } from '../../components/InfoTip';
+import { esc } from '../../lib/html';
 import { PathGraph } from './PathGraph';
 
 interface PathPair {
@@ -183,7 +184,7 @@ function HopsTab({ pair }: { pair: PathPair }) {
     const asns = asPathOf(p.hops);
     if (asns.length === 0) return 'none';
     return asns.map((a, i) => (
-      <span key={a}>
+      <span key={i}>
         {i > 0 && ' \u2192 '}
         {mark.has(a) ? <Tag class={Tag === 'del' ? 'as-removed' : 'as-added'}>{named(a)}</Tag> : named(a)}
       </span>
@@ -207,7 +208,10 @@ function HopsTab({ pair }: { pair: PathPair }) {
         </div>
       </dl>
       <PathGraph before={before} after={after} />
-      <h2 class="hop-tables-h">Hop tables</h2>
+      <h2 class="hop-tables-h">
+        Hop tables
+        <InfoTip text="TTL is the hop number: how many routers away from the probe each address is." label="hop tables" />
+      </h2>
       <div class="path-compare">
         <PathColumn title="Before" side="before" path={before} sample={pair.before?.sample ?? null} diff={pair.diff} />
         <PathColumn title="After" side="after" path={after} sample={pair.after?.sample ?? null} diff={pair.diff} />
@@ -263,10 +267,7 @@ function PathColumn({ title, side, path, sample, diff }: { title: string; side: 
               <table class="data-table hop-table">
                 <thead>
                   <tr>
-                    <th scope="col">
-                      TTL
-                      <InfoTip term="ttl" label="TTL" />
-                    </th>
+                    <th scope="col">TTL</th>
                     <th scope="col">Address</th>
                     <th scope="col">Loss</th>
                     <th scope="col">Avg RTT</th>
@@ -314,10 +315,10 @@ export function sankeyOption(data: api.AsPathsResponse, t: Theme, regionAsn?: nu
     tooltip: {
       trigger: 'item',
       formatter: (p: { dataType?: string; data: { source?: string; target?: string; value?: number; name?: string } }) => {
-        if (p.dataType === 'edge') return `${label(asn.get(p.data.source!) ?? asnOf(p.data.source!))} \u2192 ${label(asn.get(p.data.target!) ?? asnOf(p.data.target!))}: ${p.data.value} path${p.data.value === 1 ? '' : 's'}`;
+        if (p.dataType === 'edge') return esc(`${label(asn.get(p.data.source!) ?? asnOf(p.data.source!))} \u2192 ${label(asn.get(p.data.target!) ?? asnOf(p.data.target!))}: ${p.data.value} path${p.data.value === 1 ? '' : 's'}`);
         const id = p.data.name ?? '';
         const v = throughput.get(id) ?? 0;
-        return `${label(asn.get(id) ?? asnOf(id))}: on ${v} path link${v === 1 ? '' : 's'}`;
+        return esc(`${label(asn.get(id) ?? asnOf(id))}: on ${v} path link${v === 1 ? '' : 's'}`);
       },
     },
     series: [
@@ -338,7 +339,7 @@ export function sankeyOption(data: api.AsPathsResponse, t: Theme, regionAsn?: nu
           itemStyle:
             n.asn === regionAsn
               ? { color: t.ok, borderColor: t.text, borderWidth: 2 }
-              : { color: t.paths[n.asn % t.paths.length] },
+              : { color: t.paths[asnPaletteIndex(n.asn, t.paths.length)] },
         })),
         links: data.links.map((l) => ({ source: l.source, target: l.target, value: l.value })),
       },

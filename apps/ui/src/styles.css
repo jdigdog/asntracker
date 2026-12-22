@@ -838,11 +838,8 @@ details > summary {
 }
 .infotip-body,
 .cell-card {
-  position: absolute;
+  position: fixed;
   z-index: 20;
-  left: 50%;
-  top: calc(100% + 6px);
-  transform: translateX(-50%);
   width: max-content;
   max-width: 20rem;
   padding: 0.5rem 0.65rem;
@@ -858,16 +855,16 @@ details > summary {
   white-space: normal;
   /* display, not visibility: a hidden tip near the right edge must not widen the page. */
   display: none;
-  pointer-events: none;
 }
-.infotip:hover .infotip-body,
-.infotip-button:focus-visible + .infotip-body {
+.infotip-open {
   display: block;
+}
+.cell-card {
+  pointer-events: none;
 }
 
 /* ---------- mesh hover card ---------- */
 .cell-card {
-  position: fixed;
   min-width: 16rem;
 }
 .cell-card-open {
@@ -992,15 +989,18 @@ details > summary {
   cursor: default;
   outline: none;
 }
-.pg-node circle,
+.pg-node circle:not(.pg-focus-ring),
 .pg-node rect {
   stroke: var(--surface);
   stroke-width: 2;
 }
-.pg-node:focus-visible circle,
-.pg-node:focus-visible rect,
-.pg-node:hover circle,
-.pg-node:hover rect {
+/* Focus and hover draw a separate ring, so loss and silent styles can never hide it. */
+.pg-node .pg-focus-ring {
+  fill: none;
+  stroke: none;
+}
+.pg-node:focus-visible .pg-focus-ring,
+.pg-node:hover .pg-focus-ring {
   stroke: var(--focus);
   stroke-width: 3;
 }

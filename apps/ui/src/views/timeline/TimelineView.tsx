@@ -1,4 +1,4 @@
-import type { Event, Source, Target, api } from '@routemon/contracts';
+import type { Event, Path, Source, Target, api } from '@routemon/contracts';
 import { useEffect, useMemo } from 'preact/hooks';
 import { InfoTip } from '../../components/InfoTip';
 import { call } from '../../api/client';
@@ -11,6 +11,7 @@ import { byTime, fmtClock, fmtPct, fmtTime, HOUR, MINUTE, ms, toIso } from '../.
 import { useAsync } from '../../lib/useAsync';
 import { buildModel, EVENT_LABEL, EVENT_MARK, previousDifferentPath, type Lane, type TimelineModel } from './model';
 import { timelineHeight, timelineOption } from './options';
+import { regionLabel } from '../../lib/regions';
 
 /** BGP lane on top, one lane per source below, for one region over the selected range. */
 export function TimelineView() {
@@ -41,15 +42,22 @@ export function TimelineView() {
 
   // With no explicit range, open on the region's window (plus an hour either side, and the
   // mesh instant if one was passed) once it has started, instead of a 24 h span where the
-  // two-hour window is a sliver at one edge.
+  // two-hour window is a sliver at one edge. The range goes into the URL like any other range,
+  // so it is shareable and the other views keep it until a preset or zoom changes it.
   useEffect(() => {
     if (!region || q.from || q.to) return;
     const n = ms(now);
     const ws = ms(region.windowStart);
     if (ws > n) return;
     const at = q.at ? ms(q.at) : NaN;
-    const from = Math.min(ws - HOUR, Number.isNaN(at) ? Infinity : at - HOUR);
-    const to = Math.min(n, Math.max(ms(region.windowEnd) + HOUR, Number.isNaN(at) ? -Infinity : at + 15 * MINUTE));
+    let from = Math.min(ws - HOUR, Number.isNaN(at) ? Infinity : at - HOUR);
+    let to = Math.min(n, Math.max(ms(region.windowEnd) + HOUR, Number.isNaN(at) ? -Infinity : at + 15 * MINUTE));
+    // An instant far from the window would make the span huge (and the API refuses ranges over
+    // its limit): centre on the instant alone then.
+    if (!Number.isNaN(at) && to - from > MAX_DEFAULT_SPAN) {
+      from = at - HOUR;
+      to = Math.min(n, at + HOUR);
+    }
     go('/timeline', { ...q, from: toIso(from), to: toIso(to) }, { replace: true });
   }, [region?.id, q.from, q.to]);
 
@@ -68,13 +76,13 @@ export function TimelineView() {
           <select value={region.id} onChange={(e) => go('/timeline', { region: (e.target as HTMLSelectElement).value })}>
             {regions.map((r) => (
               <option key={r.id} value={r.id}>
-                {r.name} ({asLabel(r.asn)})
+                {regionLabel(r)} \u00b7 {asLabel(r.asn)}
               </option>
             ))}
           </select>
         </label>
         <p class="muted">
-          {region.name} ({region.awsRegion}) moves to {asLabel(region.asn)} in the window <InfoTip term="window" label="window" /> {fmtTime(region.windowStart)} to{' '}
+          {regionLabel(region)} moves to {asLabel(region.asn)} in the window <InfoTip term="window" label="window" /> {fmtTime(region.windowStart)} to{' '}
           {fmtTime(region.windowEnd)}. Showing {fmtTime(range.from)} to {fmtTime(range.to)} at {resolution} resolution
           <InfoTip term="resolution" label="resolution" />. Hover the chart for values at any minute; drag or scroll on it to zoom.
         </p>
@@ -104,6 +112,13 @@ export function TimelineView() {
 
 /** At most this many distinct paths are looked up for their networks. */
 const MAX_PATH_LOOKUPS = 8;
+/** Widest window-centred default range before it falls back to the mesh instant alone. */
+const MAX_DEFAULT_SPAN = 24 * HOUR;
+/**
+ * Hop paths by AS path hash. A hash names one AS path, so its ASNs never change: zooming or
+ * switching lanes reuses what was already fetched. Failed or unenriched lookups are not cached.
+ */
+const pathCache = new Map<string, Path>();
 
 /**
  * Describes each distinct AS path in words. The timeline only carries a hash per sample, so one
@@ -120,12 +135,18 @@ function usePathText(model: TimelineModel): (hash: string | null) => string {
   const paths = useAsync(
     (signal) =>
       Promise.all(
-        first.map(([hash, sampleId]) =>
-          call('getSamplePath', { path: { sampleId }, signal }).then(
-            (r) => [hash, r.path] as const,
+        first.map(([hash, sampleId]) => {
+          const hit = pathCache.get(hash);
+          if (hit) return Promise.resolve([hash, hit] as const);
+          return call('getSamplePath', { path: { sampleId }, signal }).then(
+            (r) => {
+              // Only enriched paths are final; one still waiting for ASN names is fetched again.
+              if (r.path?.enrichedAt) pathCache.set(hash, r.path);
+              return [hash, r.path] as const;
+            },
             () => [hash, null] as const,
-          ),
-        ),
+          );
+        }),
       ),
     [key],
   );

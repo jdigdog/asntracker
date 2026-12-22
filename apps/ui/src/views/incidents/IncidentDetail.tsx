@@ -7,6 +7,7 @@ import { useAsync } from '../../lib/useAsync';
 import { EVENT_LABEL } from '../timeline/model';
 import { incidentHeadline } from './headline';
 import { InfoTip } from '../../components/InfoTip';
+import { regionLabel } from '../../lib/regions';
 
 const share = (v: number | null) => (v === null ? '\u2014' : `${Math.round(v * 100)}%`);
 
@@ -32,7 +33,7 @@ export function IncidentDetail() {
       </p>
       <div class="view-head">
         <h1>
-          {s?.region.name ?? region?.name ?? i.regionId}: {incidentHeadline(i)}
+          {region ? regionLabel(region) : (s?.region.name ?? i.regionId)}: {incidentHeadline(i)}
           <span class="incident-when">Opened {fmtTime(i.openedAt)}</span>
         </h1>
         <p>
@@ -91,7 +92,8 @@ export function IncidentDetail() {
               <dt>Origin</dt>
               <dd class="origin-flip">
                 <span>{s.originsBefore.map((a) => asnWithRole(a, s.region.asn)).join(', ') || 'none'}</span>
-                <span aria-label="became">{'\u2192'}</span>
+                <span aria-hidden="true">{'\u2192'}</span>
+                <span class="visually-hidden">became</span>
                 <span>{s.originsAfter.map((a) => asnWithRole(a, s.region.asn)).join(', ') || 'none'}</span>
                 <InfoTip term="origin" label="origin" />
               </dd>

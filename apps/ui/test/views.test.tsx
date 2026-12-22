@@ -69,6 +69,12 @@ describe.each(data.campaigns.map((c) => [c.id]))('scenario %s', (campaignId) => 
     expect(within(graph).getAllByRole('img', { name: /Only in the path after \(added\)/ }).length).toBeGreaterThan(0);
     expect(within(graph).getAllByRole('img', { name: /Only in the path before \(removed\)/ }).length).toBeGreaterThan(0);
     expect(within(graph).getByRole('list', { name: 'Networks on these paths' })).toBeTruthy();
+    // One tab stop for the whole graph; arrow keys move along it.
+    const nodes = within(graph).getAllByRole('img');
+    expect(nodes.filter((n) => n.getAttribute('tabindex') === '0')).toHaveLength(1);
+    fireEvent.keyDown(nodes[0]!, { key: 'ArrowRight' });
+    expect(nodes.filter((n) => n.getAttribute('tabindex') === '0')).toHaveLength(1);
+    expect(nodes[0]!.getAttribute('tabindex')).toBe('-1');
     fireEvent.click(screen.getByRole('tab', { name: 'AS_PATH Sankey' }));
     const links = await screen.findByRole('table', { name: 'AS_PATH links' });
     expect(within(links).getAllByRole('row').length).toBeGreaterThan(1);
