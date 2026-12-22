@@ -5,6 +5,8 @@ import { asLabel } from '../../lib/paths';
 import { byTime, fmtDuration, fmtPct, fmtTime, MINUTE, toIso } from '../../lib/time';
 import { useAsync } from '../../lib/useAsync';
 import { EVENT_LABEL } from '../timeline/model';
+import { incidentHeadline } from './headline';
+import { InfoTip } from '../../components/InfoTip';
 
 const share = (v: number | null) => (v === null ? '\u2014' : `${Math.round(v * 100)}%`);
 
@@ -30,7 +32,8 @@ export function IncidentDetail() {
       </p>
       <div class="view-head">
         <h1>
-          {s?.region.name ?? region?.name ?? i.regionId}, {fmtTime(i.openedAt)}
+          {s?.region.name ?? region?.name ?? i.regionId}: {incidentHeadline(i)}
+          <span class="incident-when">Opened {fmtTime(i.openedAt)}</span>
         </h1>
         <p>
           <span class={`tag tag-${i.status}`}>{i.status === 'open' ? '\u25cf open' : '\u2713 closed'}</span>{' '}
@@ -61,7 +64,38 @@ export function IncidentDetail() {
             <p>The structured summary is written when the incident closes. Events so far are listed below.</p>
           </ViewState>
         ) : (
+          <>
+          <dl class="kpis" aria-label="Key figures">
+            <div class="kpi">
+              <dt>Duration</dt>
+              <dd>{fmtDuration(s.durationMinutes)}</dd>
+            </div>
+            <div class="kpi">
+              <dt>
+                Peak loss
+                <InfoTip term="peakLoss" label="peak loss" />
+              </dt>
+              <dd>{fmtPct(s.peakLossPct)}</dd>
+            </div>
+            <div class="kpi">
+              <dt>Sources affected</dt>
+              <dd>{s.sourcesAffected.length}</dd>
+            </div>
+            <div class="kpi">
+              <dt>Events</dt>
+              <dd>{sorted.length}</dd>
+            </div>
+          </dl>
           <dl class="facts">
+            <div>
+              <dt>Origin</dt>
+              <dd class="origin-flip">
+                <span>{s.originsBefore.map((a) => asnWithRole(a, s.region.asn)).join(', ') || 'none'}</span>
+                <span aria-label="became">{'\u2192'}</span>
+                <span>{s.originsAfter.map((a) => asnWithRole(a, s.region.asn)).join(', ') || 'none'}</span>
+                <InfoTip term="origin" label="origin" />
+              </dd>
+            </div>
             <div>
               <dt>Opened</dt>
               <dd>{fmtTime(s.openedAt)}</dd>
@@ -71,15 +105,17 @@ export function IncidentDetail() {
               <dd>{fmtTime(s.closedAt)}</dd>
             </div>
             <div>
-              <dt>Duration</dt>
-              <dd>{fmtDuration(s.durationMinutes)}</dd>
-            </div>
-            <div>
-              <dt>Region ASN</dt>
+              <dt>
+                Region ASN
+                <InfoTip term="regionAsn" label="region ASN" />
+              </dt>
               <dd>{asLabel(s.region.asn)}</dd>
             </div>
             <div>
-              <dt>Window</dt>
+              <dt>
+                Window
+                <InfoTip term="window" label="window" />
+              </dt>
               <dd>{s.window ? `${fmtTime(s.window.start)} to ${fmtTime(s.window.end)}` : 'outside any window'}</dd>
             </div>
             <div>
@@ -87,32 +123,32 @@ export function IncidentDetail() {
               <dd>{s.prefixes.join(', ') || 'none'}</dd>
             </div>
             <div>
-              <dt>Origins before</dt>
-              <dd>{s.originsBefore.map(asLabel).join(', ') || 'none'}</dd>
-            </div>
-            <div>
-              <dt>Origins after</dt>
-              <dd>{s.originsAfter.map(asLabel).join(', ') || 'none'}</dd>
-            </div>
-            <div>
-              <dt>Region ASN first seen</dt>
+              <dt>
+                Region ASN first seen
+                <InfoTip term="firstSeen" label="region ASN first seen" />
+              </dt>
               <dd>{fmtTime(s.campaignAsnFirstSeenAt)}</dd>
             </div>
             <div>
-              <dt>Peer share as origin</dt>
+              <dt>
+                Peers seeing region ASN as origin
+                <InfoTip term="peerShare" label="peer share" />
+              </dt>
               <dd>
-                {share(s.visibility.peerShareBefore)} before, {share(s.visibility.peerShareAfter)} after
+                <ShareBar v={s.visibility.peerShareBefore} /> {share(s.visibility.peerShareBefore)} before
+                <br />
+                <ShareBar v={s.visibility.peerShareAfter} /> {share(s.visibility.peerShareAfter)} after
               </dd>
             </div>
             <div>
-              <dt>Peak loss</dt>
-              <dd>{fmtPct(s.peakLossPct)}</dd>
-            </div>
-            <div>
-              <dt>Impact</dt>
+              <dt>
+                Impact
+                <InfoTip term="impact" label="impact" />
+              </dt>
               <dd>{s.impactObserved ? 'Observed (loss, latency or unreachable)' : 'None observed'}</dd>
             </div>
           </dl>
+          </>
         )}
         {s && s.sourcesAffected.length > 0 && (
           <table class="data-table">
@@ -177,4 +213,11 @@ export function IncidentDetail() {
       </section>
     </div>
   );
+}
+
+const asnWithRole = (asn: number, regionAsn: number) => (asn === regionAsn ? `${asLabel(asn)} (region ASN)` : asLabel(asn));
+
+function ShareBar({ v }: { v: number | null }) {
+  if (v === null) return null;
+  return <span class="share-bar" aria-hidden="true" style={{ '--share': `${Math.round(v * 100)}%` }} />;
 }

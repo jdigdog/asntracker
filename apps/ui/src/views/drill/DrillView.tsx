@@ -9,6 +9,7 @@ import { fmtMs, fmtPct, fmtTime, MINUTE, toIso } from '../../lib/time';
 import { useAsync } from '../../lib/useAsync';
 import type { Theme } from '../../theme/tokens';
 import { EVENT_LABEL } from '../timeline/model';
+import { InfoTip } from '../../components/InfoTip';
 
 interface PathPair {
   event: Event | null;
@@ -255,7 +256,10 @@ function PathColumn({ title, side, path, sample, diff }: { title: string; side: 
               <table class="data-table hop-table">
                 <thead>
                   <tr>
-                    <th scope="col">TTL</th>
+                    <th scope="col">
+                      TTL
+                      <InfoTip term="ttl" label="TTL" />
+                    </th>
                     <th scope="col">Address</th>
                     <th scope="col">Loss</th>
                     <th scope="col">Avg RTT</th>
@@ -287,28 +291,67 @@ function PathColumn({ title, side, path, sample, diff }: { title: string; side: 
   );
 }
 
-export function sankeyOption(data: api.AsPathsResponse, t: Theme) {
+const asnOf = (nodeId: string) => Number(nodeId.split(':')[1]);
+
+export function sankeyOption(data: api.AsPathsResponse, t: Theme, regionAsn?: number) {
+  const asn = new Map(data.nodes.map((n) => [n.id, n.asn]));
+  const label = (a: number) => (a === regionAsn ? `AS${a} (region ASN)` : `AS${a}`);
+  const throughput = new Map<string, number>();
+  for (const l of data.links) {
+    throughput.set(l.source, (throughput.get(l.source) ?? 0) + l.value);
+    throughput.set(l.target, (throughput.get(l.target) ?? 0) + l.value);
+  }
   return {
     animation: false,
     aria: { enabled: true, label: { description: `AS_PATH Sankey for ${data.prefix}: ${data.nodes.length} AS positions, ${data.links.length} links. The table below lists every link.` } },
-    tooltip: { trigger: 'item' },
+    tooltip: {
+      trigger: 'item',
+      formatter: (p: { dataType?: string; data: { source?: string; target?: string; value?: number; name?: string } }) => {
+        if (p.dataType === 'edge') return `${label(asn.get(p.data.source!) ?? asnOf(p.data.source!))} \u2192 ${label(asn.get(p.data.target!) ?? asnOf(p.data.target!))}: ${p.data.value} path${p.data.value === 1 ? '' : 's'}`;
+        const id = p.data.name ?? '';
+        const v = throughput.get(id) ?? 0;
+        return `${label(asn.get(id) ?? asnOf(id))}: on ${v} path link${v === 1 ? '' : 's'}`;
+      },
+    },
     series: [
       {
         type: 'sankey',
         left: 16,
-        right: 96,
+        right: 160,
         top: 16,
         bottom: 16,
         nodeAlign: 'left',
         emphasis: { focus: 'adjacency' },
-        label: { color: t.text, formatter: (p: { name: string }) => `AS${p.name.split(':')[1]}` },
+        label: { color: t.text, formatter: (p: { name: string }) => label(asn.get(p.name) ?? asnOf(p.name)) },
         itemStyle: { borderColor: t.border },
         lineStyle: { color: 'gradient', opacity: 0.45 },
-        data: data.nodes.map((n, i) => ({ name: n.id, itemStyle: { color: t.paths[i % t.paths.length] } })),
+        // One colour per ASN wherever it sits in the path, and the region ASN always in the "ok" colour.
+        data: data.nodes.map((n) => ({
+          name: n.id,
+          itemStyle:
+            n.asn === regionAsn
+              ? { color: t.ok, borderColor: t.text, borderWidth: 2 }
+              : { color: t.paths[n.asn % t.paths.length] },
+        })),
         links: data.links.map((l) => ({ source: l.source, target: l.target, value: l.value })),
       },
     ],
   };
+}
+
+/** Sankey links merged by ASN pair: the same hop can sit at different path positions. */
+export function mergeAsLinks(data: api.AsPathsResponse): { from: number; to: number; paths: number }[] {
+  const asn = new Map(data.nodes.map((n) => [n.id, n.asn]));
+  const by = new Map<string, { from: number; to: number; paths: number }>();
+  for (const l of data.links) {
+    const from = asn.get(l.source) ?? asnOf(l.source);
+    const to = asn.get(l.target) ?? asnOf(l.target);
+    const k = `${from}>${to}`;
+    const row = by.get(k) ?? { from, to, paths: 0 };
+    row.paths += l.value;
+    by.set(k, row);
+  }
+  return [...by.values()].sort((a, b) => b.paths - a.paths || a.from - b.from);
 }
 
 function SankeyTab({ pair, prefix }: { pair: PathPair; prefix: string | null }) {
@@ -325,8 +368,8 @@ function SankeyTab({ pair, prefix }: { pair: PathPair; prefix: string | null }) 
     (signal) => (chosen && from && to ? call('getAsPaths', { query: { prefix: chosen, from, to }, signal }) : Promise.resolve(null)),
     [chosen, from, to],
   );
-  const option = useMemo(() => (sankey.data ? sankeyOption(sankey.data, theme) : null), [sankey.data, theme]);
   const region = regions.find((r) => r.id === pair.regionId);
+  const option = useMemo(() => (sankey.data ? sankeyOption(sankey.data, theme, region?.asn) : null), [sankey.data, theme, region?.asn]);
 
   if (!chosen) {
     if (incident.status === 'loading') return <ViewState kind="loading" />;
@@ -349,9 +392,11 @@ function SankeyTab({ pair, prefix }: { pair: PathPair; prefix: string | null }) 
   }
   return (
     <>
+      <h2>How route collectors reach {chosen}</h2>
       <p class="muted">
-        AS paths seen for {chosen} from {fmtTime(from)} to {fmtTime(to)}
-        {region ? `; the region ASN is ${asLabel(region.asn)}` : ''}. Left is the collector peer, right is the origin.
+        AS paths seen from {fmtTime(from)} to {fmtTime(to)}
+        {region ? `; the region ASN is ${asLabel(region.asn)}, drawn with a heavy outline` : ''}. Left is the collector's peer, right is the origin
+        <InfoTip term="sankey" label="this chart" />. Hover a band for its path count.
       </p>
       {option && <Chart option={option} height={Math.max(220, sankey.data.nodes.length * 34)} label={`AS_PATH Sankey for ${chosen}`} />}
       <table class="data-table">
@@ -364,14 +409,14 @@ function SankeyTab({ pair, prefix }: { pair: PathPair; prefix: string | null }) 
           </tr>
         </thead>
         <tbody>
-          {sankey.data.links.map((l) => (
-            <tr key={`${l.source}>${l.target}`}>
-              <td>{`AS${l.source.split(':')[1]}`}</td>
+          {mergeAsLinks(sankey.data).map((l) => (
+            <tr key={`${l.from}>${l.to}`}>
+              <td>{asLabel(l.from)}</td>
               <td>
-                {`AS${l.target.split(':')[1]}`}
-                {region && Number(l.target.split(':')[1]) === region.asn && <span class="tag tag-added">region ASN</span>}
+                {asLabel(l.to)}
+                {region && l.to === region.asn && <span class="tag tag-added">region ASN</span>}
               </td>
-              <td>{l.value}</td>
+              <td>{l.paths}</td>
             </tr>
           ))}
         </tbody>

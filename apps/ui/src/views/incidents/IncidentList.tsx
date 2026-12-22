@@ -6,6 +6,8 @@ import { useApp } from '../../app/context';
 import { ViewState } from '../../components/ViewState';
 import { fmtDuration, fmtPct, fmtTime, ms, toIso } from '../../lib/time';
 import { EVENT_LABEL } from '../timeline/model';
+import { incidentHeadline } from './headline';
+import { InfoTip } from '../../components/InfoTip';
 
 const PAGE = 25;
 
@@ -130,13 +132,14 @@ function IncidentCard({ incident: i, regionName }: { incident: Incident; regionN
   const s = i.summary;
   const counts = Object.entries(s?.eventCounts ?? {}) as [keyof typeof EVENT_LABEL, number][];
   return (
-    <article class="card incident-card" aria-labelledby={`inc-${i.id}`}>
+    <article class={`card incident-card${s?.impactObserved ? ' impact' : ''}`} aria-labelledby={`inc-${i.id}`}>
       <h2 id={`inc-${i.id}`}>
         <a href={link(`/incidents/${encodeURIComponent(i.id)}`)}>
-          {regionName}, {fmtTime(i.openedAt)}
+          {regionName}: {incidentHeadline(i)}
         </a>{' '}
         <span class={`tag tag-${i.status}`}>{i.status === 'open' ? '\u25cf open' : '\u2713 closed'}</span>
         {s && <span class={`tag ${s.impactObserved ? 'tag-impact' : ''}`}>{s.impactObserved ? '! impact observed' : 'no impact observed'}</span>}
+        <span class="incident-when">Opened {fmtTime(i.openedAt)}</span>
       </h2>
       {i.narrative && <p class="narrative">{i.narrative}</p>}
       {s ? (
@@ -150,7 +153,10 @@ function IncidentCard({ incident: i, regionName }: { incident: Incident; regionN
             <dd>{s.sourcesAffected.length}</dd>
           </div>
           <div>
-            <dt>Peak loss</dt>
+            <dt>
+              Peak loss
+              <InfoTip term="peakLoss" label="peak loss" />
+            </dt>
             <dd>{fmtPct(s.peakLossPct)}</dd>
           </div>
           <div>

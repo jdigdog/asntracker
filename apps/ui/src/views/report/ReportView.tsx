@@ -6,6 +6,7 @@ import { asLabel } from '../../lib/paths';
 import { byTime, fmtDuration, fmtPct, fmtTime, minutesBetween, ms } from '../../lib/time';
 import { useAsync } from '../../lib/useAsync';
 import { EVENT_LABEL } from '../timeline/model';
+import { InfoTip } from '../../components/InfoTip';
 
 /** Regions grouped into waves by the UTC date their window starts. */
 export function wavesOf(regions: Region[]): { id: string; regions: Region[] }[] {
@@ -88,7 +89,10 @@ function WaveSummary({ reports }: { reports: api.ReportResponse[] }) {
       <dl class="facts facts-inline">
         <div>
           <dt>Status</dt>
-          <dd>{complete ? '\u2713 Final' : '\u270e Draft: windows or settle periods still running'}</dd>
+          <dd>
+            {complete ? '\u2713 Final' : '\u270e Draft'}
+            {!complete && <InfoTip text="Windows or settle periods are still running, so figures can change." label="draft status" />}
+          </dd>
         </div>
         <div>
           <dt>Prefixes flipped</dt>
@@ -97,7 +101,10 @@ function WaveSummary({ reports }: { reports: api.ReportResponse[] }) {
           </dd>
         </div>
         <div>
-          <dt>Slowest time to full visibility</dt>
+          <dt>
+            Slowest time to full visibility
+            <InfoTip term="timeToFullVisibility" label="time to full visibility" />
+          </dt>
           <dd>{ttv.length ? fmtDuration(Math.max(...ttv)) : '\u2014'}</dd>
         </div>
         <div>
@@ -132,9 +139,18 @@ function RegionReport({ region, report, timelineHref }: { region: Region; report
         <thead>
           <tr>
             <th scope="col">Prefix</th>
-            <th scope="col">Flip time</th>
-            <th scope="col">Full visibility</th>
-            <th scope="col">Time to full visibility</th>
+            <th scope="col">
+              Flip time
+              <InfoTip term="flipTime" label="flip time" />
+            </th>
+            <th scope="col">
+              Full visibility
+              <InfoTip term="fullVisibility" label="full visibility" />
+            </th>
+            <th scope="col">
+              Time to full visibility
+              <InfoTip term="timeToFullVisibility" label="time to full visibility" />
+            </th>
           </tr>
         </thead>
         <tbody>
