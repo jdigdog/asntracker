@@ -1,4 +1,4 @@
-import type { BgpState, LookupBudget, ModuleContext, Region, Source, Target, WatchedPrefix } from '@routemon/contracts';
+import type { BgpState, ModuleContext, Region, Source, Target, WatchedPrefix } from '@routemon/contracts';
 
 /**
  * Per-invocation memo. The runtime builds one ModuleContext per queue batch or cron tick, so
@@ -14,7 +14,6 @@ interface Memo {
   states: Map<string, Promise<BgpState | null>>;
   /** Values of perBatch, per slot. Each inner map only holds values built for its slot. */
   slots: Map<object, Map<string, Promise<unknown>>>;
-  budgets: Map<LookupKind, LookupBudget>;
   logged: Map<string, number>;
 }
 
@@ -23,7 +22,7 @@ const memos = new WeakMap<ModuleContext, Memo>();
 function memoOf(ctx: ModuleContext): Memo {
   let m = memos.get(ctx);
   if (!m) {
-    m = { targets: new Map(), regions: new Map(), sources: new Map(), watched: new Map(), states: new Map(), slots: new Map(), budgets: new Map(), logged: new Map() };
+    m = { targets: new Map(), regions: new Map(), sources: new Map(), watched: new Map(), states: new Map(), slots: new Map(), logged: new Map() };
     memos.set(ctx, m);
   }
   return m;
@@ -78,23 +77,6 @@ export function perBatch<V>(ctx: ModuleContext, slot: BatchSlot<V>, key: string,
   }
   // Sound: this map is only ever written here, by builds for `slot`, which return V.
   return once(values as Map<string, Promise<V>>, key, build);
-}
-
-/**
- * Origin and name lookups have separate budgets, so name lookups (annotations) can never spend
- * what origin lookups (path identity) need.
- */
-export type LookupKind = 'origins' | 'names';
-
-/** The batch's network lookup budget of one kind, created on first use with `max` lookups. */
-export function lookupBudgetOf(ctx: ModuleContext, kind: LookupKind, max: number): LookupBudget {
-  const budgets = memoOf(ctx).budgets;
-  let b = budgets.get(kind);
-  if (!b) {
-    b = { remaining: max };
-    budgets.set(kind, b);
-  }
-  return b;
 }
 
 /** True for the first `limit` calls per kind in a batch: bounds repetitive log lines. */

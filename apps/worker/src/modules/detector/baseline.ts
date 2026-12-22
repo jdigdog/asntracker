@@ -1,4 +1,4 @@
-import type { Baseline, Path, Sample, Settings } from '@routemon/contracts';
+import type { Baseline, BaselinePathBasis, Path, Sample, Settings } from '@routemon/contracts';
 
 /**
  * Pure baseline arithmetic. The cron jobs in baseline-jobs.ts decide when to run it and which
@@ -30,6 +30,8 @@ export interface BaselineInput {
    * enrichment points at a probe path, whose hop ASNs come from the probe, not the lookup. Its
    * as_hash can never match an enriched path, so counting it only dilutes the enriched hashes'
    * shares towards detect.baseline.min_share (and later raises false AS_PATH_SHIFTs).
+   * When no reached sample in the input is on an enriched path, the probe paths are counted
+   * instead (pathBasis 'probe'), so AS_PATH_SHIFT is never left without a path set.
    */
   enrichedPathsOnly: boolean;
   /**
@@ -42,8 +44,9 @@ export interface BaselineInput {
 /**
  * Baseline of one source-target pair.
  * - Paths: share of each as_hash among reached samples with a known as_hash (and, with
- *   enrichedPathsOnly, an enriched path); kept when the share is at least
- *   detect.baseline.min_share. Several ECMP paths can all qualify.
+ *   enrichedPathsOnly, an enriched path, unless none is: see BaselineInput.enrichedPathsOnly);
+ *   kept when the share is at least detect.baseline.min_share. Several ECMP paths can all
+ *   qualify. pathBasis is 'enriched' when enriched paths were counted, else 'probe'.
  * - Loss and RTT percentiles: reached samples only. An unreached sample is UNREACHABLE's
  *   business, and silent hops never contribute (sample loss is the final hop's loss).
  */
@@ -51,16 +54,20 @@ export function computeBaseline(input: BaselineInput, settings: BaselineSettings
   const ok = input.samples.filter((s) => s.status === 'ok');
   const reached = ok.filter((s) => s.reached === true);
 
-  const counts = new Map<string, number>();
-  let withHash = 0;
-  for (const s of reached) {
+  const withAsHash = reached.flatMap((s) => {
     const path = s.pathId === null ? undefined : input.paths.get(s.pathId);
-    if (!path || path.asHash === null) continue;
-    if (input.enrichedPathsOnly && path.enrichedAt === null) continue;
-    const hash = path.asHash;
-    withHash += 1;
-    counts.set(hash, (counts.get(hash) ?? 0) + 1);
-  }
+    return path && path.asHash !== null ? [{ asHash: path.asHash, enriched: path.enrichedAt !== null }] : [];
+  });
+  // With enrichment on, enriched paths only; while none of the lookback is enriched yet
+  // (enrichment just switched on, or every lookup failing), the probe paths, so the pair keeps
+  // a path set rather than none. pathBasis records which, for the consumer.
+  const enriched = input.enrichedPathsOnly ? withAsHash.filter((p) => p.enriched) : [];
+  const pathBasis: BaselinePathBasis = enriched.length > 0 ? 'enriched' : 'probe';
+  const counted = pathBasis === 'enriched' ? enriched : withAsHash;
+
+  const counts = new Map<string, number>();
+  for (const p of counted) counts.set(p.asHash, (counts.get(p.asHash) ?? 0) + 1);
+  const withHash = counted.length;
   const minShare = settings['detect.baseline.min_share'];
   const asHashes = [...counts.entries()]
     .map(([hash, n]) => ({ hash, share: round(n / withHash, 6) }))
@@ -80,6 +87,7 @@ export function computeBaseline(input: BaselineInput, settings: BaselineSettings
     computedAt: input.computedAt,
     frozen: false,
     asHashes,
+    pathBasis,
     lossPct: { p50: percentile(loss, 50), p95: percentile(loss, 95) },
     rttMs: { p50: percentile(rtt, 50), p95: percentile(rtt, 95) },
     sampleCount: ok.length,

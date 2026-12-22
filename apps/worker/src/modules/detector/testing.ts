@@ -37,8 +37,8 @@ export const TEST_SETTINGS: Settings = {
   'detect.baseline.lookback_days': 14,
   'enrich.own_state_max_age_minutes': 360,
   'enrich.campaign_range_max_age_minutes': 5,
-  'enrich.lookup.max_per_invocation': 100,
-  'enrich.lookup.names_max_per_invocation': 100,
+  'enrich.lookup.origins_per_5min': 200,
+  'enrich.lookup.names_per_5min': 100,
 };
 
 export const SOURCE = 'test:src:metro-a';
@@ -125,6 +125,7 @@ export function baseline(overrides: Partial<Baseline> = {}): Baseline {
     computedAt: '2027-01-01T00:00:00Z',
     frozen: false,
     asHashes: [],
+    pathBasis: 'enriched',
     lossPct: { p50: 0, p95: 0 },
     rttMs: { p50: 10, p95: 10 },
     sampleCount: 48,

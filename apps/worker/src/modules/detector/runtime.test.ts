@@ -1,6 +1,7 @@
-import { LookupFailedError, type Asn, type AsnNameLookup, type BgpState, type LookupBudget, type ModuleContext, type OriginLookup, type Settings, type SettingsReader, type WatchedPrefix } from '@routemon/contracts';
-import { NO_PROVIDERS, captureLogger, createTestContext } from '@routemon/contracts/testing';
-import { describe, expect, it } from 'vitest';
+import { LookupFailedError, SettingsSchema, type Asn, type AsnNameLookup, type BgpState, type LookupBudget, type ModuleContext, type OriginLookup, type Settings, type SettingsReader, type WatchedPrefix } from '@routemon/contracts';
+import { NO_PROVIDERS, captureLogger, createTestContext, fixedClock } from '@routemon/contracts/testing';
+import { beforeEach, describe, expect, it } from 'vitest';
+import { resetLookupBudgets } from './budgets';
 import { runtimeEnricher } from './index';
 import { TEST_SETTINGS, bgpState, hops, type HopSpec } from './testing';
 
@@ -9,6 +10,8 @@ const RANGE = '198.51.100.0/22';
 const W = (campaignId: string, prefix: string): WatchedPrefix => ({
   campaignId, prefix, parentRange: RANGE, regionId: null, origin: 'published', firstSeenAt: AT, lastSeenAt: AT, active: true,
 });
+
+beforeEach(() => resetLookupBudgets());
 
 function harness(opts: { origins?: OriginLookup | null; names?: AsnNameLookup | null; settings?: Partial<Settings>; states?: Record<string, BgpState>; failWatchedOnce?: boolean } = {}) {
   const reads = { watched: [] as string[], states: [] as string[] };
@@ -29,9 +32,11 @@ function harness(opts: { origins?: OriginLookup | null; names?: AsnNameLookup | 
   const values = { ...TEST_SETTINGS, ...opts.settings } as Settings;
   const settings = { all: async () => values, get: async (k: keyof Settings) => values[k] } as SettingsReader;
   const log = captureLogger();
+  // One clock for every batch of the harness: the lookup budgets are per isolate and window.
+  const clock = fixedClock(AT);
   const ctx = (): ModuleContext =>
-    createTestContext({ repos, settings, log, providers: { ...NO_PROVIDERS, origins: opts.origins === undefined ? null : opts.origins, asnNames: opts.names ?? null } });
-  return { reads, ctx, log };
+    createTestContext({ repos, settings, log, clock, providers: { ...NO_PROVIDERS, origins: opts.origins === undefined ? null : opts.origins, asnNames: opts.names ?? null } });
+  return { reads, ctx, log, clock, values };
 }
 
 const recording = () => {
@@ -64,20 +69,104 @@ describe('runtime enricher', () => {
     expect(h.reads.watched).toEqual(['c1', 'c1']);
   });
 
-  it('builds an origin budget and a separate name budget per batch from their settings, shared across campaigns', async () => {
+  it('uses one origin budget and a separate name budget per isolate, capped from their settings', async () => {
     const r = recording();
     const nameBudgets: (LookupBudget | undefined)[] = [];
     const names: AsnNameLookup = { name: async (_a, o) => (nameBudgets.push(o?.budget), 'x') };
-    const h = harness({ origins: r.lookup, names, settings: { 'enrich.lookup.max_per_invocation': 7, 'enrich.lookup.names_max_per_invocation': 3 } });
+    const h = harness({ origins: r.lookup, names, settings: { 'enrich.lookup.origins_per_5min': 7, 'enrich.lookup.names_per_5min': 3 } });
     const ctx = h.ctx();
     await (await runtimeEnricher(ctx, 'c1'))!.enrich(hops([['203.0.113.1', 64502]]), AT);
     await (await runtimeEnricher(ctx, 'c2'))!.enrich(hops([['203.0.113.2', 64502]]), AT);
-    expect(r.calls.map((c) => c.budget)).toEqual([{ remaining: 7 }, { remaining: 7 }]);
-    expect(r.calls[0]!.budget).toBe(r.calls[1]!.budget);
-    expect(nameBudgets[0]).toEqual({ remaining: 3 });
-    expect(nameBudgets[0]).not.toBe(r.calls[0]!.budget);
+    // A later batch of the same isolate shares them too.
     await (await runtimeEnricher(h.ctx(), 'c1'))!.enrich(hops([['203.0.113.1', 64502]]), AT);
-    expect(r.calls[2]!.budget).not.toBe(r.calls[0]!.budget);
+    const [b0, b1, b2] = r.calls.map((c) => c.budget!);
+    expect(b0!.remaining).toBe(7);
+    expect(b1).toBe(b0);
+    expect(b2).toBe(b0);
+    expect(nameBudgets[0]!.remaining).toBe(3);
+    expect(nameBudgets[0]).not.toBe(b0);
+  });
+
+  describe('per-5-minute windows', () => {
+    /** Spends one unit per call, like the provider; no cache, so every call is a network call. */
+    const spending = () => {
+      let calls = 0;
+      const lookup: OriginLookup = {
+        originAt: async (_a, _t, o) => {
+          if (o?.budget) {
+            if (!(o.budget.remaining > 0)) throw new LookupFailedError('lookup budget spent');
+            o.budget.remaining -= 1;
+          }
+          calls += 1;
+          return 64999;
+        },
+      };
+      return { lookup, calls: () => calls };
+    };
+    const one = (i: number) => hops([[`203.0.113.${i}`, 64502]]);
+
+    it('cap lookups across batches until the clock enters the next window, then refill, also mid-batch', async () => {
+      const f = spending();
+      const h = harness({ origins: f.lookup, settings: { 'enrich.lookup.origins_per_5min': 3 } });
+      h.clock.set('2027-01-09T17:00:10Z');
+      const e1 = (await runtimeEnricher(h.ctx(), 'c1'))!;
+      await e1.enrich(one(1), AT);
+      await e1.enrich(one(2), AT);
+      // Next batch, same window: one lookup left.
+      h.clock.set('2027-01-09T17:04:59Z');
+      const e2 = (await runtimeEnricher(h.ctx(), 'c1'))!;
+      await e2.enrich(one(3), AT);
+      await expect(e2.enrich(one(4), AT)).rejects.toBeInstanceOf(LookupFailedError);
+      expect(f.calls()).toBe(3);
+      // The clock-aligned window rolls at 17:05:00; the batch still running gets the new one.
+      h.clock.set('2027-01-09T17:05:00Z');
+      await e2.enrich(one(4), AT);
+      expect(f.calls()).toBe(4);
+    });
+
+    it('apply a changed cap to the current window, keeping what it spent', async () => {
+      const f = spending();
+      const h = harness({ origins: f.lookup, settings: { 'enrich.lookup.origins_per_5min': 3 } });
+      const e1 = (await runtimeEnricher(h.ctx(), 'c1'))!;
+      await e1.enrich(one(1), AT);
+      await e1.enrich(one(2), AT);
+      h.values['enrich.lookup.origins_per_5min'] = 2;
+      await expect((await runtimeEnricher(h.ctx(), 'c1'))!.enrich(one(3), AT)).rejects.toBeInstanceOf(LookupFailedError);
+      h.values['enrich.lookup.origins_per_5min'] = 4;
+      const e3 = (await runtimeEnricher(h.ctx(), 'c1'))!;
+      await e3.enrich(one(3), AT);
+      await e3.enrich(one(4), AT);
+      await expect(e3.enrich(one(5), AT)).rejects.toBeInstanceOf(LookupFailedError);
+      expect(f.calls()).toBe(4);
+    });
+
+    it('are kept apart for origins and names: spent names never stop an origin lookup', async () => {
+      let originCalls = 0;
+      const origins: OriginLookup = {
+        originAt: async (address, _t, o) => {
+          if (!(o!.budget!.remaining > 0)) throw new LookupFailedError('lookup budget spent');
+          o!.budget!.remaining -= 1;
+          originCalls += 1;
+          return 64990 + Number(address.split('.')[3]);
+        },
+      };
+      let nameCalls = 0;
+      const names: AsnNameLookup = {
+        name: async (asn, o) => {
+          if (!(o!.budget!.remaining > 0)) throw new LookupFailedError('lookup budget spent');
+          o!.budget!.remaining -= 1;
+          nameCalls += 1;
+          return `Example ${asn}`;
+        },
+      };
+      const h = harness({ origins, names, settings: { 'enrich.lookup.origins_per_5min': 5, 'enrich.lookup.names_per_5min': 1 } });
+      const e = (await runtimeEnricher(h.ctx(), 'c1'))!;
+      const out = await e.enrich(hops([['203.0.113.1', 64502], ['203.0.113.2', 64503], ['203.0.113.3', 64504]]), AT);
+      // Names ran out after one; every origin still came from the lookup.
+      expect(out.map((x) => x.asn)).toEqual([64991, 64992, 64993]);
+      expect(out.filter((x) => x.asnName !== null)).toHaveLength(1);
+      expect([originCalls, nameCalls]).toEqual([3, 1]);
+    });
   });
 
   it('takes the age limits from settings and logs campaign-range fallbacks, bounded per batch', async () => {
@@ -178,36 +267,47 @@ describe('runtime enricher', () => {
       return out;
     }
 
-    it('at the default 100 lookups, enriches the first 11 of 50 samples and skips 39 (78%); names never cost an origin', async () => {
+    it('at the default caps, enriched share per batch over consecutive window-mode rounds; never more lookups than a window allows', async () => {
+      // The contract's defaults for the two keys.
+      const caps = {
+        origins: SettingsSchema.shape['enrich.lookup.origins_per_5min'].parse(undefined),
+        names: SettingsSchema.shape['enrich.lookup.names_per_5min'].parse(undefined),
+      };
+      expect(caps).toEqual({ origins: 200, names: 100 });
       const iso = isolate();
-      const h = harness({ origins: iso.originLookup, names: iso.nameLookup, settings: { 'enrich.lookup.max_per_invocation': 100 } });
-      const first = await batch(h);
-      // A prefix of the batch is enriched; once the origin budget is spent the rest is skipped
-      // (those samples keep their probe paths, skip the path-shape rules, and are left out of
-      // path baselines). Sample 12 needs 8 new origins with 4 left: those 4 are spent, and kept
-      // by the isolate cache for the next batch.
-      expect(first.indexOf(false)).toBe(11);
-      expect(first.filter(Boolean)).toHaveLength(11);
-      expect(iso.calls.origins).toBe(100);
-      // Names of the 11 enriched paths: 11 access ASNs, 5 upstreams, 2 regional, edge, target.
-      expect(iso.calls.names).toBe(20);
+      const h = harness({ origins: iso.originLookup, names: iso.nameLookup, settings: { 'enrich.lookup.origins_per_5min': caps.origins, 'enrich.lookup.names_per_5min': caps.names } });
 
-      // The isolate stays warm: each later batch (a later round) enriches more, all by the 5th.
-      const enrichedPerBatch = [first.filter(Boolean).length];
-      while (enrichedPerBatch.length < 6 && enrichedPerBatch[enrichedPerBatch.length - 1]! < SOURCES) enrichedPerBatch.push((await batch(h)).filter(Boolean).length);
-      expect(enrichedPerBatch).toEqual([11, 23, 35, 47, 50]);
-    });
-
-    it('enriched share of a cold batch by enrich.lookup.max_per_invocation', async () => {
-      const share: Record<number, number> = {};
-      for (const max of [100, 200, 300, 400, 450]) {
-        const iso = isolate();
-        const enriched = (await batch(harness({ origins: iso.originLookup, names: iso.nameLookup, settings: { 'enrich.lookup.max_per_invocation': max } }))).filter(Boolean).length;
-        share[max] = enriched / SOURCES;
-        expect(iso.calls.origins).toBeLessThanOrEqual(max);
-        expect(iso.calls.names).toBeLessThanOrEqual(max);
+      // One 50-sample batch per round, rounds every cadence.window.mtr_minutes (2) from 17:00:
+      // three rounds share the 17:00 window, two the 17:05 window, and so on.
+      const perWindow = new Map<number, { origins: number; names: number }>();
+      const share: number[] = [];
+      const firstBatch: boolean[] = [];
+      for (let i = 0; i < 8 && share.at(-1) !== 1; i++) {
+        const at = Date.parse('2027-01-09T17:00:00Z') + i * 2 * 60_000;
+        h.clock.set(new Date(at));
+        const before = { ...iso.calls };
+        const out = await batch(h);
+        if (i === 0) firstBatch.push(...out);
+        share.push(out.filter(Boolean).length / SOURCES);
+        const w = Math.floor(at / (5 * 60_000));
+        const spent = perWindow.get(w) ?? { origins: 0, names: 0 };
+        perWindow.set(w, { origins: spent.origins + iso.calls.origins - before.origins, names: spent.names + iso.calls.names - before.names });
       }
-      expect(share).toEqual({ 100: 0.22, 200: 0.46, 300: 0.7, 400: 0.94, 450: 1 });
+      // Enriched share per batch. A prefix of a batch is enriched; once the window's origin
+      // budget is spent the rest is skipped (those samples keep their probe paths, skip the
+      // path-shape rules, and are left out of path baselines) until the window rolls. Answers
+      // already fetched stay in the isolate cache, so each window enriches more samples.
+      console.log('detector cold batch: enriched share per batch at the default caps', share);
+      expect(firstBatch.indexOf(false)).toBe(firstBatch.filter(Boolean).length);
+      // 17:00, 17:02, 17:04 share the first window: 23 samples, the same 23 each time (later
+      // rounds of the window only hit the cache). 17:06 and 17:08: 47. 17:10: all 50.
+      expect(share).toEqual([0.46, 0.46, 0.46, 0.94, 0.94, 1]);
+      for (const spent of perWindow.values()) {
+        expect(spent.origins).toBeLessThanOrEqual(caps.origins);
+        expect(spent.names).toBeLessThanOrEqual(caps.names);
+      }
+      // Every address and every ASN looked up once, in all.
+      expect(iso.calls).toEqual({ origins: 417, names: 62 });
     });
   });
 });

@@ -4,8 +4,10 @@ import { FakeBus, NO_PROVIDERS, captureLogger, createTestContext, createTestDb, 
 import { createRepositories, createSettingsReader, loadSeed } from '@routemon/storage';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { LOSS_BASELINE_SINCE_KEY, slotOf } from './baseline-jobs';
+import { resetLookupBudgets } from './budgets';
+import { asPathShiftPath } from './consume';
 import { createDetectorModule, runtimeEnricher } from './index';
-import { countingDb, type HopSpec, hops as buildHops } from './testing';
+import { baseline as baselineRow, countingDb, path as pathRow, type HopSpec, hops as buildHops } from './testing';
 
 /**
  * Consumer and cron behaviour against the real repositories on an in-memory database. The
@@ -121,6 +123,9 @@ async function world(options: WorldOptions = {}): Promise<World> {
     events: () => db.sqlite.prepare('SELECT * FROM events ORDER BY occurred_at, id').all() as Record<string, unknown>[],
   };
 }
+
+// Lookup budgets are per isolate (module scope); every test starts with fresh windows.
+beforeEach(() => resetLookupBudgets());
 
 const hour = (h: number) => new Date(Date.parse(SEED_AT) + h * 3_600_000).toISOString().replace('.000Z', 'Z');
 
@@ -366,12 +371,14 @@ describe('baselines with enrichment on', () => {
     for (const s of w.sources) await w.deliver(await w.add(s, hour(25), NORMAL));
     for (const s of w.sources) await w.deliver(await w.add(s, hour(26), NORMAL));
     expect(w.events()).toEqual([]);
-    expect(w.logs.entries.some((e) => e.message.includes('baseline predates enrichment'))).toBe(true);
+    expect(w.logs.entries.some((e) => e.message.includes('AS_PATH_SHIFT judged on the probe path'))).toBe(true);
+    expect((await baselineOf(w, source)).pathBasis).toBe('probe');
 
     // The daily recompute of each pair counts enriched paths only.
     // Day 3 starts at hour 48; each pair is recomputed at its own minute of the day.
     for (const s of w.sources) await w.tick(new Date(Date.parse(hour(48)) + slotOf(s, TARGET, 1440) * 60_000).toISOString());
     expect((await baselineOf(w, source)).asHashes).toEqual([{ hash: await enrichedHash(), share: 1 }]);
+    expect((await baselineOf(w, source)).pathBasis).toBe('enriched');
     for (const s of w.sources) await w.deliver(await w.add(s, hour(73), NORMAL));
     expect(w.events()).toEqual([]);
 
@@ -380,14 +387,92 @@ describe('baselines with enrichment on', () => {
     expect(w.events().map((e) => e.type)).toEqual(['AS_PATH_SHIFT']);
   });
 
-  it('the guard never applies to a frozen baseline', async () => {
+  it('a frozen probe-path baseline (enrichment switched on just before the freeze) raises no false shift, and still raises a real one', async () => {
     const sw = { on: false };
     const w = await world({ origins: table, switch: sw });
     await learned(w);
-    await w.repos.baselines.freeze([TARGET]);
     sw.on = true;
-    await w.deliver(await w.add(w.sources[0]!, hour(25), NORMAL));
+    for (const s of w.sources) await w.deliver(await w.add(s, hour(24.5), NORMAL));
+    await w.repos.baselines.freeze([TARGET]);
+    const b = await baselineOf(w, w.sources[0]!);
+    expect([b.frozen, b.pathBasis]).toEqual([true, 'probe']);
+    // Every pair's route is re-pointed to an enriched as_hash outside the frozen probe set.
+    for (const s of w.sources) await w.deliver(await w.add(s, hour(25), NORMAL, { mode: 'window' }));
+    expect(w.events()).toEqual([]);
+    // A new AS path the probe sees is raised against the frozen set, once.
+    await w.deliver(await w.add(w.sources[0]!, hour(25.1), SHIFTED, { mode: 'window' }));
+    await w.deliver(await w.add(w.sources[0]!, hour(25.2), SHIFTED, { mode: 'window' }));
+    const events = w.events();
+    expect(events.map((e) => e.type)).toEqual(['AS_PATH_SHIFT']);
+    expect(JSON.parse(String(events[0]!.detail)).asHash).toBe(await asHash(buildHops(SHIFTED)));
+  });
+
+  it('with an enriched baseline, an unconfirmed probe path whose probe as_hash is in the set does not hide a new enriched as_hash', async () => {
+    // Route A (NORMAL) is confirmed by enrichment: probe and enriched as_hash agree, so the
+    // enriched baseline holds A's as_hash X. Route B has other addresses but the same probe
+    // ASNs (probe as_hash X); enrichment puts one of its hops in another ASN, so B's enriched
+    // as_hash is Y and its probe path is never confirmed.
+    const ROUTE_B: HopSpec[] = [['203.0.113.1', 64501], ['203.0.113.34', 64502], [null, null], [null, null], [ADDR, OLD]];
+    const origins = (a: string): Asn | null => ({ '203.0.113.1': 64501, '203.0.113.33': 64502, '203.0.113.34': 64530, [ADDR]: OLD })[a] ?? null;
+    const w = await world({ origins });
+    // B's probe path was already stored during learning (no sample of it reached a baseline).
+    const bHops = buildHops(ROUTE_B);
+    const bProbe = await w.repos.paths.insertIfAbsent({ ipHash: await ipHash(bHops), asHash: await asHash(bHops), hops: bHops, hopCount: bHops.length, firstSeenAt: hour(1), enrichedAt: null });
+    await learned(w);
+    const b = await baselineOf(w, w.sources[0]!);
+    expect(b.pathBasis).toBe('enriched');
+    expect(b.asHashes).toEqual([{ hash: await asHash(bHops), share: 1 }]);
+
+    const m = await w.add(w.sources[0]!, hour(25), ROUTE_B);
+    expect((m as { pathId: number }).pathId).toBe(bProbe.id);
+    await w.deliver(m);
+    expect((await w.repos.paths.get(bProbe.id))!.enrichedAt).toBeNull();
     expect(w.events().map((e) => e.type)).toEqual(['AS_PATH_SHIFT']);
+  });
+
+  it('when no sample of the lookback is enriched (every lookup failing), the baseline falls back to probe paths and AS_PATH_SHIFT keeps working', async () => {
+    let failing = true;
+    const lookup: OriginLookup = {
+      originAt: async (a) => {
+        if (failing) throw new LookupFailedError('rate limited');
+        return table(a);
+      },
+    };
+    const w = await world({ lookup });
+    await learned(w);
+    const b = await baselineOf(w, w.sources[0]!);
+    expect(b.pathBasis).toBe('probe');
+    expect(b.asHashes).toEqual([{ hash: await probeHash(), share: 1 }]);
+    const warned = w.logs.entries.filter((e) => e.level === 'warn' && e.message.includes('no sample in the lookback is on an enriched path'));
+    // Bounded per tick: three pairs here, at most five lines.
+    expect(warned.length).toBeGreaterThan(0);
+    expect(warned.length).toBeLessThanOrEqual(5);
+
+    // Lookups recover: normal routes are re-pointed to enriched paths and raise nothing; a new
+    // route is raised.
+    failing = false;
+    for (const s of w.sources) await w.deliver(await w.add(s, hour(25), NORMAL));
+    expect(w.events()).toEqual([]);
+    await w.deliver(await w.add(w.sources[0]!, hour(26), SHIFTED));
+    expect(w.events().map((e) => e.type)).toEqual(['AS_PATH_SHIFT']);
+  });
+});
+
+describe('asPathShiftPath', () => {
+  const probe = pathRow([['203.0.113.1', 64501]]);
+  const confirmed = pathRow([['203.0.113.1', 64501]], { enrichedAt: SEED_AT });
+  const enriched = pathRow([['203.0.113.1', 64520]], { enrichedAt: SEED_AT });
+
+  it('judges on the unconfirmed probe path only against a probe-basis baseline, frozen or not', () => {
+    expect(asPathShiftPath(baselineRow({ pathBasis: 'probe' }), enriched, probe)).toBe(probe);
+    expect(asPathShiftPath(baselineRow({ pathBasis: 'probe', frozen: true }), enriched, probe)).toBe(probe);
+  });
+
+  it('judges on the enriched path against an enriched baseline, after a confirmed probe path, without a re-point, or without a baseline', () => {
+    expect(asPathShiftPath(baselineRow({ pathBasis: 'enriched' }), enriched, probe)).toBe(enriched);
+    expect(asPathShiftPath(baselineRow({ pathBasis: 'probe' }), enriched, confirmed)).toBe(enriched);
+    expect(asPathShiftPath(baselineRow({ pathBasis: 'probe' }), enriched, null)).toBe(enriched);
+    expect(asPathShiftPath(null, enriched, probe)).toBe(enriched);
   });
 });
 
@@ -469,7 +554,7 @@ describe('enrichment lookup failures', () => {
     expect(w.events().map((e) => e.type)).toEqual(['LOSS']);
   });
 
-  it('a spent batch budget skips enrichment instead of raising a shift', async () => {
+  it('a spent window budget skips enrichment instead of raising a shift', async () => {
     // Behaves like the provider: one unit per network lookup, failure at 0.
     const lookup: OriginLookup = {
       originAt: async (a, _t, o) => {
@@ -482,7 +567,8 @@ describe('enrichment lookup failures', () => {
     };
     const w = await world({ lookup });
     await learned(w);
-    await w.repos.settings.set('enrich.lookup.max_per_invocation', 2, 'test', SEED_AT);
+    // Hour 25 is a fresh 5-minute window; SHIFTED has three answered hops.
+    await w.repos.settings.set('enrich.lookup.origins_per_5min', 2, 'test', SEED_AT);
     await w.deliver(await w.add(w.sources[0]!, hour(25), SHIFTED));
     expect(w.events()).toEqual([]);
   });

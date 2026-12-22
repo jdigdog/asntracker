@@ -29,22 +29,29 @@ async function raisedBefore(ctx: ModuleContext, id: string, measuredAt: string):
 const SKIPPED_LOG_LINES = 5;
 
 /**
- * True when the baseline judged this sample's route on probe ASNs: the sample was re-pointed by
- * enrichment, its probe path was never confirmed by enrichment, was already stored when the
- * baseline was computed, and its probe as_hash is one of the baseline's normal paths. This is
- * the state of every pair whose baseline was computed before enrichment was turned on (or with
- * probe paths counted): the enriched as_hash cannot be in it, yet the route is a normal one, so
- * AS_PATH_SHIFT would be false. It lasts until the pair's next recompute, which counts
- * enriched paths only (computeBaseline enrichedPathsOnly).
+ * The path AS_PATH_SHIFT judges this sample's route on: the path the baseline's path set can
+ * be compared with.
  *
- * Never for a frozen baseline: the window must compare against the frozen set as it is, and the
- * last pre-freeze recompute already counted enriched paths only. A genuine change seen only by
- * enrichment on a route whose probe path was enriched before (the usual case) is unaffected,
- * because that probe path has enrichedAt set.
+ * A baseline with pathBasis 'enriched' holds enriched as_hashes, so the route is judged on the
+ * enriched path the sample points at.
+ *
+ * A baseline with pathBasis 'probe' holds as_hashes of paths as the probe reported them: it was
+ * computed before enrichment was on, or while no sample of the lookback was enriched yet (see
+ * computeBaseline), and it may be frozen that way for a whole window. When enrichment re-pointed
+ * the sample away from a probe path that enrichment never confirmed (its enriched as_hash
+ * differs), the enriched as_hash cannot be in that set even for a normal route, so the route is
+ * judged on the probe path instead: like with like. This raises every shift the probe can see
+ * (a new probe as_hash) and no false one. A probe path that enrichment did confirm (enrichedAt
+ * set: probe and enriched as_hash agreed) has its as_hash in the probe set on the baseline's
+ * own terms, so a later difference is a genuine change and the enriched path is judged.
+ *
+ * Only for 'probe' baselines: against an enriched set a probe as_hash means nothing, and an
+ * unconfirmed probe path whose hash happens to be in it (put there by another route) must not
+ * hide a new enriched as_hash.
  */
-export function probePathBaseline(baseline: Baseline | null, probePath: Path | null): boolean {
-  if (!baseline || baseline.frozen || !probePath || probePath.enrichedAt !== null || probePath.asHash === null) return false;
-  return ms(probePath.firstSeenAt) <= ms(baseline.computedAt) && inBaseline(baseline, probePath.asHash);
+export function asPathShiftPath(baseline: Baseline | null, path: Path | null, probePath: Path | null): Path | null {
+  if (baseline?.pathBasis === 'probe' && probePath && probePath.enrichedAt === null) return probePath;
+  return path;
 }
 
 export async function handleSampleIngested(message: SampleIngested, ctx: ModuleContext, getEnricher: () => Promise<HopEnricher | null>): Promise<void> {
@@ -99,23 +106,20 @@ export async function handleSampleIngested(message: SampleIngested, ctx: ModuleC
   if (!evaluable) return;
 
   const settings = await ctx.settings.all();
-  let rules = activeRules(settings).filter((r) => r.accepts.includes('sample') && !(enrichmentSkipped && PATH_SHAPE_RULES.has(r.type)));
+  const rules = activeRules(settings).filter((r) => r.accepts.includes('sample') && !(enrichmentSkipped && PATH_SHAPE_RULES.has(r.type)));
   if (rules.length === 0) return;
 
   const baseline = await ctx.repos.baselines.get(sample.sourceId, sample.targetId, target.baselineEpoch);
 
-  if (has(rules, 'AS_PATH_SHIFT') && probePathBaseline(baseline, probePath)) {
-    rules = rules.filter((r) => r.type !== 'AS_PATH_SHIFT');
-    if (mayLog(ctx, 'enrich.probe_baseline', SKIPPED_LOG_LINES)) {
-      ctx.log.info('detector: baseline predates enrichment for this route, AS_PATH_SHIFT not run until it is recomputed', { id: message.id, sampleId: sample.id, probeAsHash: probePath?.asHash ?? null, asHash: path?.asHash ?? null });
-    }
-    if (rules.length === 0) return;
+  const shiftPath = has(rules, 'AS_PATH_SHIFT') ? asPathShiftPath(baseline, path, probePath) : path;
+  if (shiftPath !== path && mayLog(ctx, 'enrich.probe_baseline', SKIPPED_LOG_LINES)) {
+    ctx.log.info('detector: baseline path set is from probe paths, AS_PATH_SHIFT judged on the probe path', { id: message.id, sampleId: sample.id, probeAsHash: shiftPath?.asHash ?? null, asHash: path?.asHash ?? null, frozen: baseline?.frozen ?? null });
   }
 
   const seenAsHashes: string[] = [];
-  if (has(rules, 'AS_PATH_SHIFT') && baseline && path?.asHash && sample.reached === true && !inBaseline(baseline, path.asHash)) {
-    const id = pathShiftEventId('AS_PATH_SHIFT', sample.sourceId, sample.targetId, target.baselineEpoch, path.asHash);
-    if (await raisedBefore(ctx, id, sample.measuredAt)) seenAsHashes.push(path.asHash);
+  if (has(rules, 'AS_PATH_SHIFT') && baseline && shiftPath?.asHash && sample.reached === true && !inBaseline(baseline, shiftPath.asHash)) {
+    const id = pathShiftEventId('AS_PATH_SHIFT', sample.sourceId, sample.targetId, target.baselineEpoch, shiftPath.asHash);
+    if (await raisedBefore(ctx, id, sample.measuredAt)) seenAsHashes.push(shiftPath.asHash);
   }
   const seenIpHashes: string[] = [];
   if (
@@ -134,7 +138,9 @@ export async function handleSampleIngested(message: SampleIngested, ctx: ModuleC
   }
 
   const input: SampleRuleInput = { kind: 'sample', sample, path, baseline, target, previousPath, previousSample: previous, seenAsHashes, seenIpHashes };
-  const drafts = evaluate(input, settings, rules);
+  const shiftInput: SampleRuleInput = shiftPath === path ? input : { ...input, path: shiftPath };
+  // Rule by rule, in registry order, so AS_PATH_SHIFT alone sees shiftPath.
+  const drafts = rules.flatMap((r) => evaluate(r.type === 'AS_PATH_SHIFT' ? shiftInput : input, settings, [r]));
   if (drafts.length === 0) return;
   await recordEvents(ctx, drafts, message.campaignId, { epoch: target.baselineEpoch, sampleId: sample.id, bgpStateId: null }, settings);
 }

@@ -2,6 +2,7 @@ import { IsoTimestamp, type ModuleContext, type Region, type Settings, type Sour
 import { computeBaseline } from './baseline';
 import { stableHash32 } from './ids';
 import { allPages } from './incidents';
+import { mayLog } from './memo';
 import { MINUTE_MS, lowerBound, ms, upperBound } from './time';
 
 /**
@@ -34,6 +35,9 @@ type JobSettings = Pick<
 >;
 
 const DAY_MINUTES = 24 * 60;
+
+/** Log lines per tick for pairs whose path set fell back to probe paths. */
+const FALLBACK_LOG_LINES = 5;
 
 export interface JobReport {
   promoted: string[];
@@ -113,6 +117,7 @@ export class BaselineJobs {
     const pathIds = [...new Set(samples.flatMap((s) => (s.pathId === null ? [] : [s.pathId])))];
     const paths = pathIds.length > 0 ? await repos.paths.getMany(pathIds) : [];
     this.lossSince ??= readLossSince(this.ctx);
+    const enrichedPathsOnly = await this.enrichedPathsOnly(target.campaignId);
     const baseline = computeBaseline(
       {
         sourceId,
@@ -122,10 +127,17 @@ export class BaselineJobs {
         samples,
         paths: new Map(paths.map((p) => [p.id, p])),
         lossSince: await this.lossSince,
-        enrichedPathsOnly: await this.enrichedPathsOnly(target.campaignId),
+        enrichedPathsOnly,
       },
       this.settings,
     );
+    if (enrichedPathsOnly && baseline.pathBasis === 'probe' && mayLog(this.ctx, 'baseline.probe_fallback', FALLBACK_LOG_LINES)) {
+      this.ctx.log.warn('detector: enrichment is on but no sample in the lookback is on an enriched path; path set built from probe paths', {
+        sourceId,
+        targetId: target.id,
+        epoch: target.baselineEpoch,
+      });
+    }
     await repos.baselines.upsert(baseline);
     return true;
   }

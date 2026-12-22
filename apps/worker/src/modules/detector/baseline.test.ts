@@ -104,10 +104,25 @@ describe('computeBaseline', () => {
       expect(b.sampleCount).toBe(23);
     });
 
-    it('gives no path set (so no AS_PATH_SHIFT) when no sample is on an enriched path yet', () => {
-      const b = compute([sample({ pathId: 5 }), sample({ pathId: 6 })], null, true);
-      expect(b.asHashes).toEqual([]);
+    it('records pathBasis: enriched when enriched paths were counted, probe with enrichment off', () => {
+      expect(compute(mixed, null, true).pathBasis).toBe('enriched');
+      expect(compute(mixed).pathBasis).toBe('probe');
+    });
+
+    it('falls back to the probe paths (pathBasis probe) when no sample is on an enriched path yet, so AS_PATH_SHIFT keeps a path set', () => {
+      const b = compute([sample({ pathId: 5 }), sample({ pathId: 5 }), sample({ pathId: 6 })], null, true);
+      expect(b.pathBasis).toBe('probe');
+      expect(b.asHashes).toEqual([
+        { hash: 'as-a-probe', share: 0.666667 },
+        { hash: 'as-b-probe', share: 0.333333 },
+      ]);
       expect(b.rttMs.p50).not.toBeNull();
+    });
+
+    it('boundary: one enriched sample is enough to count enriched paths only', () => {
+      const b = compute([sample({ pathId: 5 }), sample({ pathId: 6 }), sample({ pathId: 1 })], null, true);
+      expect(b.pathBasis).toBe('enriched');
+      expect(b.asHashes).toEqual([{ hash: 'as-a', share: 1 }]);
     });
   });
 
