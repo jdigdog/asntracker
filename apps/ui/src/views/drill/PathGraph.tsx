@@ -50,7 +50,9 @@ export function PathGraph({ before, after }: { before: Path | null; after: Path 
   const [card, setCard] = useState<{ n: GraphNode; place: CardPlacement } | null>(null);
   // Roving focus: one tab stop for the graph, arrow keys move along it in reading order.
   const order = useMemo(() => [...g.nodes].sort((a, b) => a.col - b.col || a.row - b.row), [g]);
-  const [active, setActive] = useState(0);
+  const [chosen, setActive] = useState(0);
+  // A new, shorter pair of paths must not leave the graph without a tab stop.
+  const active = order[chosen] ? chosen : 0;
   const svg = useRef<SVGSVGElement>(null);
   const onKeyDown = (e: KeyboardEvent) => {
     const step: Record<string, number> = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 };
@@ -86,10 +88,10 @@ export function PathGraph({ before, after }: { before: Path | null; after: Path 
 
   return (
     <section class="path-graph" aria-labelledby="path-graph-h">
-      <h2 id="path-graph-h">
-        Path visualization
+      <div class="heading-row">
+        <h2 id="path-graph-h">Path visualization</h2>
         <InfoTip text="Each circle is a router that answered the probe, left to right from the probe to the target. Colour is the network (AS) it belongs to; a red ring means it lost packets. Hover or focus a circle for details." label="path visualization" />
-      </h2>
+      </div>
       {g.compare && (
         <p class="muted small path-graph-key">
           <span class="key-line key-both" aria-hidden="true" /> both paths <span class="key-line key-before" aria-hidden="true" /> before only (removed){' '}

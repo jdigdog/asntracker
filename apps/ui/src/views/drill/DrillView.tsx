@@ -208,10 +208,10 @@ function HopsTab({ pair }: { pair: PathPair }) {
         </div>
       </dl>
       <PathGraph before={before} after={after} />
-      <h2 class="hop-tables-h">
-        Hop tables
-        <InfoTip text="TTL is the hop number: how many routers away from the probe each address is." label="hop tables" />
-      </h2>
+      <div class="heading-row">
+        <h2 class="hop-tables-h">Hop tables</h2>
+        <InfoTip text="TTL is the hop number: how many routers away from the probe each address is." label="TTL" />
+      </div>
       <div class="path-compare">
         <PathColumn title="Before" side="before" path={before} sample={pair.before?.sample ?? null} diff={pair.diff} />
         <PathColumn title="After" side="after" path={after} sample={pair.after?.sample ?? null} diff={pair.diff} />

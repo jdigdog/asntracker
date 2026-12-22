@@ -1098,3 +1098,8 @@ del.as-removed {
 .hop-tables-h {
   font-size: 1.05rem;
 }
+.heading-row {
+  display: flex;
+  align-items: baseline;
+  gap: 0.2rem;
+}
