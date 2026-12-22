@@ -31,6 +31,7 @@
   "expected": {
     "remaining": 420,
     "limitPerHour": 500,
-    "resetAt": "2027-01-09T17:30:00Z"
+    "resetAt": "2027-01-09T17:30:00Z",
+    "creditsRemaining": 1200
   }
 }
