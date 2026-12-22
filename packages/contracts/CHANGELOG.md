@@ -14,7 +14,10 @@ doubles): it must add the two new members. Additive for modules.
   and a per-invocation `LookupBudget`. A lookup that cannot answer throws `LookupFailedError`
   (with `retryAt` when known); `null` now means only "no covering route" / "no name".
 - Settings keys `enrich.own_state_max_age_minutes` (360), `enrich.campaign_range_max_age_minutes`
-  (5) and `enrich.lookup.max_per_invocation` (100).
+  (5), `enrich.lookup.max_per_invocation` (300, origin lookups) and
+  `enrich.lookup.names_max_per_invocation` (100).
+- `SPECIAL_USE_RANGES` and `isGlobalAddress` in `net.ts`; the guardrail allows exactly these
+  literals.
 - `net.ts`: `parsePrefixText`, `cidrWithin`, `isIpAddress`, `cidrLength`, shared prefix
   arithmetic for modules.
 - Synthetic Radar fixtures for the longest-prefix-match lookup and the ASN entity lookup.

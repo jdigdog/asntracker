@@ -38,6 +38,7 @@ export const TEST_SETTINGS: Settings = {
   'enrich.own_state_max_age_minutes': 360,
   'enrich.campaign_range_max_age_minutes': 5,
   'enrich.lookup.max_per_invocation': 100,
+  'enrich.lookup.names_max_per_invocation': 100,
 };
 
 export const SOURCE = 'test:src:metro-a';

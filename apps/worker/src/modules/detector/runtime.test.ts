@@ -64,17 +64,17 @@ describe('runtime enricher', () => {
     expect(h.reads.watched).toEqual(['c1', 'c1']);
   });
 
-  it('builds an origin budget and a separate name budget per batch, each enrich.lookup.max_per_invocation, shared across campaigns', async () => {
+  it('builds an origin budget and a separate name budget per batch from their settings, shared across campaigns', async () => {
     const r = recording();
     const nameBudgets: (LookupBudget | undefined)[] = [];
     const names: AsnNameLookup = { name: async (_a, o) => (nameBudgets.push(o?.budget), 'x') };
-    const h = harness({ origins: r.lookup, names, settings: { 'enrich.lookup.max_per_invocation': 7 } });
+    const h = harness({ origins: r.lookup, names, settings: { 'enrich.lookup.max_per_invocation': 7, 'enrich.lookup.names_max_per_invocation': 3 } });
     const ctx = h.ctx();
     await (await runtimeEnricher(ctx, 'c1'))!.enrich(hops([['203.0.113.1', 64502]]), AT);
     await (await runtimeEnricher(ctx, 'c2'))!.enrich(hops([['203.0.113.2', 64502]]), AT);
     expect(r.calls.map((c) => c.budget)).toEqual([{ remaining: 7 }, { remaining: 7 }]);
     expect(r.calls[0]!.budget).toBe(r.calls[1]!.budget);
-    expect(nameBudgets[0]).toEqual({ remaining: 7 });
+    expect(nameBudgets[0]).toEqual({ remaining: 3 });
     expect(nameBudgets[0]).not.toBe(r.calls[0]!.budget);
     await (await runtimeEnricher(h.ctx(), 'c1'))!.enrich(hops([['203.0.113.1', 64502]]), AT);
     expect(r.calls[2]!.budget).not.toBe(r.calls[0]!.budget);

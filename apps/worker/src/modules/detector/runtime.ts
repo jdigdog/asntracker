@@ -17,8 +17,8 @@ const ENRICHERS = batchSlot<HopEnricher>('enricher');
  *
  * Everything is per batch (per ModuleContext): one enricher per campaign, whose caches drop
  * with the batch; the campaign's watched list read once; bgp_states reads memoised by prefix
- * and time; and two LookupBudgets of enrich.lookup.max_per_invocation network lookups each,
- * one for origin lookups and one for name lookups, each shared by the whole batch. Names have
+ * and time; and two LookupBudgets shared by the whole batch, enrich.lookup.max_per_invocation
+ * for origin lookups and enrich.lookup.names_max_per_invocation for name lookups. Names have
  * their own budget so annotations for one sample never spend the origin lookups the next
  * sample needs to be enriched at all. Thresholds come from settings.
  */
@@ -27,8 +27,10 @@ export function runtimeEnricher(ctx: ModuleContext, campaignId: string): Promise
   if (!origins) return Promise.resolve(null);
   return perBatch(ctx, ENRICHERS, campaignId, async () => {
     const settings = await ctx.settings.all();
-    const max = settings['enrich.lookup.max_per_invocation'];
-    const budgets = { origins: lookupBudgetOf(ctx, 'origins', max), names: lookupBudgetOf(ctx, 'names', max) };
+    const budgets = {
+      origins: lookupBudgetOf(ctx, 'origins', settings['enrich.lookup.max_per_invocation']),
+      names: lookupBudgetOf(ctx, 'names', settings['enrich.lookup.names_max_per_invocation']),
+    };
     const lookup = watchedOriginLookup({ watched: () => watchedOf(ctx, campaignId), latest: (prefix, at) => latestStateOf(ctx, prefix, at) }, origins, {
       ownStateMaxAgeMs: settings['enrich.own_state_max_age_minutes'] * MINUTE_MS,
       campaignRangeMaxAgeMs: settings['enrich.campaign_range_max_age_minutes'] * MINUTE_MS,
