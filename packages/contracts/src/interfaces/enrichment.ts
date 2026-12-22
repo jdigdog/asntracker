@@ -12,7 +12,10 @@ export class LookupFailedError extends Error {
   }
 }
 
-/** Per-invocation cap on lookups that go to the network. Cached answers cost nothing. */
+/**
+ * Cap on lookups that go to the network. Cached answers cost nothing. It may be a time-window
+ * budget whose `remaining` is computed when read.
+ */
 export interface LookupBudget {
   /** Network lookups still allowed. The lookup decrements it and fails once it is 0. */
   remaining: number;

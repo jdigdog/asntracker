@@ -11,13 +11,16 @@ doubles): it must add the two new members. Additive for modules.
 - `Providers.origins` (`OriginLookup | null`) and `Providers.asnNames` (`AsnNameLookup | null`),
   so the detector can enrich hops in production. (detector request 2, PR 9.)
 - `OriginLookup.originAt` and `AsnNameLookup.name` take options: `maxAgeMs` for cached answers
-  and a per-invocation `LookupBudget`. A lookup that cannot answer throws `LookupFailedError`
+  and a `LookupBudget` (a window budget in practice). A lookup that cannot answer throws `LookupFailedError`
   (with `retryAt` when known); `null` now means only "no covering route" / "no name".
 - Settings keys `enrich.own_state_max_age_minutes` (360), `enrich.campaign_range_max_age_minutes`
   (5), `enrich.lookup.origins_per_5min` (200) and `enrich.lookup.names_per_5min` (100).
-  The lookup budgets are per 5 minutes, not per invocation: the sample.ingested consumer now
-  runs with `max_concurrency = 1`, so one isolate-wide window bounds the calls that share the
-  API quota with BGP polling (at most 150 polls per 5 minutes).
+  The lookup budgets are per 5 minutes in an isolate, not per invocation, and the
+  sample.ingested consumer now runs with `max_concurrency = 1`. This is a best-effort bound on
+  calls that share the API quota with BGP polling (at most 150 polls per 5 minutes): a new
+  isolate starts a fresh window, and 429 handling is the hard guard.
+- Settings key `detect.baseline.min_enriched_samples` (48): below it a pair's baseline path set
+  stays on probe paths.
 - `Baseline.pathBasis` (`'probe' | 'enriched'`) and migration 0003 (`baselines.path_basis`,
   default `'probe'`), so the detector can tell baselines built before enrichment was on.
 - `SPECIAL_USE_RANGES` and `isGlobalAddress` in `net.ts`; the guardrail allows exactly these
