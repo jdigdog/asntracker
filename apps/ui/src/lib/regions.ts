@@ -25,7 +25,7 @@ export function regionShortCode(code: string): string {
     .join('');
 }
 
-/** "XXNE2 (City)": the short region code with the region's name from seed data in brackets. */
-export function regionLabel(r: Pick<Region, 'awsRegion' | 'name'>): string {
-  return `${regionShortCode(r.awsRegion)} (${r.name})`;
+/** "XXNE2 (AS<number>)": the short region code with the region's future AS number in brackets. */
+export function regionLabel(r: Pick<Region, 'awsRegion' | 'asn'>): string {
+  return `${regionShortCode(r.awsRegion)} (AS${r.asn})`;
 }

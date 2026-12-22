@@ -108,8 +108,8 @@ describe('report page: draft states', () => {
     expect(link.getAttribute('href')).toMatch(/^blob:/);
     expect(link.getAttribute('download')).toMatch(/^report-draft-[A-Za-z0-9._-]+\.md$/);
     // The report data's own status reads "provisional", so "draft" names only the written draft;
-    // the region heading separator is a real middle dot, not an escape shown as text.
-    expect(screen.getByRole('heading', { name: /\u00b7 .*provisional/ })).toBeTruthy();
+    // the region heading is the short region code and future AS, and no escape is shown as text.
+    expect(screen.getByRole('heading', { name: /^[A-Z0-9]+ \(AS\d+\) .*provisional/ })).toBeTruthy();
     expect(document.body.textContent).not.toContain('\\u00b7');
   });
 

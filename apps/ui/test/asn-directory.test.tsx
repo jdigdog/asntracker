@@ -323,7 +323,7 @@ describe('ASN names in the views (mock server)', () => {
     const report = await renderApp({ hash: hashOf('/report', { campaign: campaignId, wave: region.windowStart.slice(0, 10) }) });
     await screen.findByRole('table', { name: 'Prefixes' });
     await waitFor(() => expect(asnCalls(report.server)).toHaveLength(1));
-    await waitFor(() => expect(screen.getByRole('heading', { name: new RegExp(`AS${region.asn} [^\\s(]+`) })).toBeTruthy());
+    await waitFor(() => expect(screen.getByText(new RegExp(`Moves to AS${region.asn} [^\\s(]+`))).toBeTruthy());
   });
 
   it('the mesh shows "On new ASN" and "Shifted elsewhere" with legend, hover card and accessible names', async () => {

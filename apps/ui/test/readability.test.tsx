@@ -48,7 +48,7 @@ describe('region labels', () => {
     expect(regionShortCode('xxyy-zz-east-1')).toBe('XXYYZZE1');
   });
 
-  it('puts the region name from seed data in brackets', () => {
-    expect(regionLabel({ awsRegion: 'xx-east-1', name: 'Example City' })).toBe('XXE1 (Example City)');
+  it('puts the region\'s future AS number in brackets', () => {
+    expect(regionLabel({ awsRegion: 'xx-east-1', asn: 64500 })).toBe('XXE1 (AS64500)');
   });
 });

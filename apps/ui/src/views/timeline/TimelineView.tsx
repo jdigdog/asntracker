@@ -12,7 +12,7 @@ import { byTime, fmtClock, fmtPct, fmtTime, HOUR, MINUTE, ms, toIso } from '../.
 import { useAsync } from '../../lib/useAsync';
 import { buildModel, EVENT_LABEL, EVENT_MARK, previousDifferentPath, type Lane, type TimelineModel } from './model';
 import { timelineHeight, timelineOption } from './options';
-import { regionLabel } from '../../lib/regions';
+import { regionLabel, regionShortCode } from '../../lib/regions';
 
 /** BGP lane on top, one lane per source below, for one region over the selected range. */
 export function TimelineView() {
@@ -77,13 +77,13 @@ export function TimelineView() {
           <select value={region.id} onChange={(e) => go('/timeline', { region: (e.target as HTMLSelectElement).value })}>
             {regions.map((r) => (
               <option key={r.id} value={r.id}>
-                {`${regionLabel(r)} \u00b7 ${asLabel(r.asn)}`}
+                {regionLabel(r)}
               </option>
             ))}
           </select>
         </label>
         <p class="muted">
-          {regionLabel(region)} moves to {asLabel(region.asn)} in the window <InfoTip term="window" label="window" /> {fmtTime(region.windowStart)} to{' '}
+          {regionShortCode(region.awsRegion)} moves to {asLabel(region.asn)} in the window <InfoTip term="window" label="window" /> {fmtTime(region.windowStart)} to{' '}
           {fmtTime(region.windowEnd)}. Showing {fmtTime(range.from)} to {fmtTime(range.to)} at {resolution} resolution
           <InfoTip term="resolution" label="resolution" />. Hover the chart for values at any minute; drag or scroll on it to zoom.
         </p>
