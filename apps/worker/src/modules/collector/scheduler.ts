@@ -152,6 +152,7 @@ async function recordBudgetWarning(
     providerLimitPerHour: decision.providerLimitPerHour,
     providerRemaining: limits?.remaining ?? null,
     providerResetAt: limits?.resetAt ?? null,
+    providerCreditsRemaining: limits?.creditsRemaining ?? null,
     wantedPerHour: Math.round(decision.wantedPerHour),
     plannedPerHour: Math.round(decision.demandPerHour),
     regions: decision.degraded.map((g) => ({ regionId: g.regionId, mode: g.mode, wantedMinutes: g.wantedMinutes, grantedMinutes: g.grantedMinutes })),

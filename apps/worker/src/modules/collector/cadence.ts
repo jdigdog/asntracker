@@ -96,7 +96,9 @@ export function applyBudget(
 ): BudgetDecision {
   const baseline = settings['cadence.baseline.mtr_minutes'];
   const configuredCap = settings['budget.globalping.hourly_cap'];
-  const providerLimitPerHour = limits && limits.limitPerHour > 0 ? limits.limitPerHour : null;
+  // Prepaid credits are spent once the hourly limit is used up, so they raise what the
+  // provider allows this hour. The configured cap still bounds spend per hour.
+  const providerLimitPerHour = limits && limits.limitPerHour > 0 ? limits.limitPerHour + creditsOf(limits) : null;
   const effectiveCap = providerLimitPerHour === null ? configuredCap : Math.min(configuredCap, providerLimitPerHour);
 
   const grants = new Map<string, RegionGrant>();
@@ -161,6 +163,11 @@ export function dueTargets<T extends TargetLike>(
   return out;
 }
 
+/** Prepaid tests the provider reports, 0 when none or not reported. */
+export function creditsOf(limits: ProbeLimits): number {
+  return limits.creditsRemaining ?? 0;
+}
+
 /** Per-region loads for the budget guard. */
 export function regionLoads(
   regions: readonly Pick<Region, 'id' | 'windowStart' | 'windowEnd' | 'enabled'>[],
@@ -195,7 +202,7 @@ export function planTick<T extends TargetLike>(input: {
   const decision = applyBudget(loads, input.sources, input.settings, input.limits, input.allowElevated ?? true);
   let due = dueTargets(input.targets, modes, decision.grants, input.settings, input.at);
   let droppedForRemaining: DueTarget<T>[] = [];
-  if (input.limits && due.length * input.sources > input.limits.remaining) {
+  if (input.limits && due.length * input.sources > input.limits.remaining + creditsOf(input.limits)) {
     droppedForRemaining = due.filter((d) => d.elevated);
     due = due.filter((d) => !d.elevated);
   }

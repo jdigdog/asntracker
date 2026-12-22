@@ -102,6 +102,24 @@ describe('budget guard', () => {
     expect(d.demandPerHour).toBe(484);
   });
 
+  it('adds prepaid credits to the provider allowance, still bounded by the configured cap', () => {
+    const withCredits: ProbeLimits = { remaining: 500, limitPerHour: 500, resetAt: null, creditsRemaining: 75_000 };
+    const d = applyBudget(twenty({ r00: 'window', r01: 'window' }), 22, settings, withCredits);
+    expect(d.providerLimitPerHour).toBe(75_500);
+    expect(d.effectiveCap).toBe(3000);
+    expect(d.degraded).toEqual([]);
+    expect(d.grants.get('r00')!.grantedMinutes).toBe(2);
+    expect(d.grants.get('r01')!.grantedMinutes).toBe(2);
+    // A small pool covers only part of the speed-up.
+    const few: ProbeLimits = { ...withCredits, creditsRemaining: 700 };
+    const e = applyBudget(twenty({ r00: 'window', r01: 'window' }), 22, settings, few);
+    expect(e.effectiveCap).toBe(1200);
+    expect(e.grants.get('r00')!.grantedMinutes).toBe(2);
+    expect(e.grants.get('r01')!.grantedMinutes).toBeGreaterThan(2);
+    // Null credits behave like none.
+    expect(applyBudget(twenty({ r00: 'window' }), 22, settings, { ...withCredits, creditsRemaining: null }).effectiveCap).toBe(500);
+  });
+
   it('unknown provider limits: no region gets more than baseline cadence', () => {
     const d = applyBudget(twenty({ r00: 'window', r01: 'settle' }), 22, settings, null, false);
     expect(d.grants.get('r00')!.grantedMinutes).toBe(60);
@@ -139,6 +157,23 @@ describe('budget guard', () => {
     // A baseline round is never dropped: it goes out and is retried on rate limiting.
     const top = new Date('2026-12-24T05:00:00Z');
     expect(planTick({ at: top, regions: plan.regions, targets: plan.targets, sources: SOURCES, settings, limits: low }).due).toHaveLength(20);
+  });
+
+  it('elevated rounds go out when the hourly allowance is spent but credits remain', () => {
+    const seoul = regionByName('Seoul');
+    const at = new Date(Date.parse(seoul.windowStart) + 2 * 60_000);
+    const spent: ProbeLimits = { remaining: 0, limitPerHour: 500, resetAt: null, creditsRemaining: 5000 };
+    const r = planTick({ at, regions: plan.regions, targets: plan.targets, sources: SOURCES, settings, limits: spent });
+    expect(r.droppedForRemaining).toEqual([]);
+    expect(r.due.map((d) => d.mode)).toContain('window');
+  });
+
+  it('simulated window day with credits runs every window round', () => {
+    const credited: ProbeLimits = { remaining: 500, limitPerHour: 500, resetAt: null, creditsRemaining: 75_000 };
+    const day = simulateDay('2027-01-09', settings, credited);
+    const unlimited = simulateDay('2027-01-09');
+    expect(day.measurements.window).toBe(unlimited.measurements.window);
+    expect(Math.max(...day.testsPerHour)).toBeLessThanOrEqual(settings['budget.globalping.hourly_cap']);
   });
 
   it('simulated window day under the free 500/h allowance', () => {
