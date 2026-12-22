@@ -953,3 +953,153 @@ details > summary {
   font-weight: 400;
   color: var(--text-muted);
 }
+
+/* ---------- path visualization ---------- */
+.path-graph {
+  margin: 0.5rem 0 1rem;
+}
+.path-graph h2 {
+  font-size: 1.05rem;
+}
+.path-graph-scroll {
+  overflow-x: auto;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+}
+.path-graph svg {
+  display: block;
+  margin: 0 auto;
+}
+.pg-link {
+  stroke-width: 2;
+}
+.pg-link-both {
+  stroke: var(--text-muted);
+}
+.pg-link-before {
+  stroke: var(--danger);
+  stroke-dasharray: 6 4;
+}
+.pg-link-after {
+  stroke: var(--ok);
+  stroke-width: 3;
+}
+.pg-node {
+  cursor: default;
+  outline: none;
+}
+.pg-node circle:not(.pg-focus-ring),
+.pg-node rect {
+  stroke: var(--surface);
+  stroke-width: 2;
+}
+/* Focus and hover draw a separate ring, so loss and silent styles can never hide it. */
+.pg-node .pg-focus-ring {
+  fill: none;
+  stroke: none;
+}
+.pg-node:focus-visible .pg-focus-ring,
+.pg-node:hover .pg-focus-ring {
+  stroke: var(--focus);
+  stroke-width: 3;
+}
+.pg-node circle.pg-loss {
+  stroke: var(--danger);
+  stroke-width: 4;
+}
+.pg-silent {
+  fill: var(--surface-alt);
+  stroke: var(--text-muted) !important;
+  stroke-dasharray: 3 3;
+}
+.pg-node text {
+  text-anchor: middle;
+  fill: var(--text);
+  font-size: 11px;
+}
+.pg-node .pg-sub {
+  fill: var(--text-muted);
+  font-size: 10px;
+}
+.pg-node .pg-loss-text {
+  fill: var(--danger);
+  font-weight: 700;
+  font-size: 10px;
+}
+.pg-node .pg-glyph {
+  fill: var(--text-muted);
+  font-weight: 700;
+}
+.pg-side-before .pg-label,
+.pg-side-before .pg-sub {
+  text-decoration: line-through;
+}
+.path-graph-key {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.3rem;
+}
+.key-line {
+  display: inline-block;
+  width: 1.6rem;
+  height: 0;
+  border-top: 2px solid var(--text-muted);
+  margin-left: 0.6rem;
+}
+.key-before {
+  border-top: 2px dashed var(--danger);
+}
+.key-after {
+  border-top: 3px solid var(--ok);
+}
+.key-ring {
+  display: inline-block;
+  width: 0.8rem;
+  height: 0.8rem;
+  border-radius: 50%;
+  border: 3px solid var(--danger);
+  margin-left: 0.6rem;
+}
+.network-key {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem 1.25rem;
+  list-style: none;
+  padding: 0;
+  margin: 0.5rem 0;
+}
+.as-block-unresolved {
+  padding: 0.1rem 0.75rem;
+}
+.as-block-unresolved h3,
+.as-block-unresolved p {
+  display: inline;
+  font-size: 0.85rem;
+  margin: 0 0.5rem 0 0;
+}
+ins.as-added {
+  text-decoration: none;
+  background: var(--added-fill);
+  color: var(--added-ink);
+  padding: 0 0.2rem;
+  border-radius: 3px;
+}
+del.as-removed {
+  background: var(--removed-fill);
+  color: var(--removed-ink);
+  padding: 0 0.2rem;
+  border-radius: 3px;
+}
+.facts-wide {
+  grid-template-columns: repeat(auto-fill, minmax(24rem, 1fr));
+}
+.hop-tables-h {
+  font-size: 1.05rem;
+}
+.heading-row {
+  display: flex;
+  align-items: baseline;
+  gap: 0.2rem;
+}
