@@ -36,7 +36,12 @@ export function InfoTip({ term, text, label }: { term?: GlossaryTerm; text?: str
         aria-label={label ? `About ${label}` : 'More information'}
         aria-describedby={id}
         aria-expanded={open}
-        onClick={() => (measure(), setPinned((p) => !p))}
+        onClick={() => {
+          // A second click closes it even while the pointer and focus are still on the button.
+          if (pinned) return close();
+          measure();
+          setPinned(true);
+        }}
         onFocus={() => (measure(), setFocus(true))}
         onBlur={() => (setFocus(false), setPinned(false))}
       >

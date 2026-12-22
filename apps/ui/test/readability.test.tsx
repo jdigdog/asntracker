@@ -17,7 +17,11 @@ describe('InfoTip', () => {
     expect(tip.classList.contains('infotip-open')).toBe(true);
     fireEvent.keyDown(window, { key: 'Escape' });
     expect(button.getAttribute('aria-expanded')).toBe('false');
+    // Mouse: focus and hover come with the click, and a second click still closes it.
+    fireEvent.mouseEnter(button.parentElement!);
+    fireEvent.focus(button);
     fireEvent.click(button);
+    expect(button.getAttribute('aria-expanded')).toBe('true');
     fireEvent.click(button);
     expect(button.getAttribute('aria-expanded')).toBe('false');
   });
