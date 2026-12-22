@@ -124,6 +124,23 @@ export const ROUTES: RouteSpec[] = [
     responses: { 200: ok('Campaign.', S.CampaignDetailResponse, { campaign: ex.exampleCampaign, regions: [ex.exampleRegion] }), 401: E401, 404: E404 },
   },
   {
+    method: 'get', path: '/api/asns', operationId: 'listAsns',
+    summary: 'Names and campaign roles for up to 100 ASNs, for labelling. Names may be null until known.', admin: false,
+    params: [
+      query('campaignId', 'Campaign id; roles are relative to it.', Id, true),
+      query('asns', 'Comma-separated ASNs, at most 100.', z.string().regex(/^\d{1,10}(,\d{1,10}){0,99}$/), true),
+    ],
+    responses: {
+      200: ok('ASN directory entries, in request order, one per distinct ASN.', S.AsnListResponse, {
+        items: [
+          { asn: ex.exampleRegion.asn, name: 'EXAMPLE-REGION-NET', role: 'region' },
+          { asn: 64496, name: null, role: 'other' },
+        ],
+      }),
+      400: E400, 401: E401,
+    },
+  },
+  {
     method: 'get', path: '/api/mesh', operationId: 'getMesh', summary: 'Source x target state at an instant.', admin: false,
     params: [query('campaignId', 'Campaign id.', Id, true), query('at', 'Instant (UTC); defaults to now.', IsoTimestamp)],
     responses: {
@@ -133,7 +150,7 @@ export const ROUTES: RouteSpec[] = [
         sources: [ex.exampleSource],
         targets: [ex.exampleTarget],
         regions: [ex.exampleRegion],
-        cells: [{ sourceId: ex.exampleSource.id, targetId: ex.exampleTarget.id, state: 'path_shifted', sampleId: 1001, measuredAt: '2027-01-09T17:02:31Z', lossPct: 0, rttAvgMs: 10.4 }],
+        cells: [{ sourceId: ex.exampleSource.id, targetId: ex.exampleTarget.id, state: 'path_shifted', sampleId: 1001, measuredAt: '2027-01-09T17:02:31Z', lossPct: 0, rttAvgMs: 10.4, onRegionAsn: true }],
       }),
       400: E400, 401: E401,
     },

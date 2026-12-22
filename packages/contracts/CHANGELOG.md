@@ -3,6 +3,16 @@
 Every change to `packages/contracts` is recorded here. Breaking changes bump the major
 version, and queue message schema changes bump `MESSAGE_VERSION`.
 
+## 1.5.0 (Phase 3: ASN directory, mesh region-ASN flag)
+
+Additive for consumers; the api module must fill the new mesh field.
+
+- `AsnRole` and `AsnInfo` (`domain/asn.ts`), and `GET /api/asns?campaignId=&asns=` returning
+  names and campaign roles for up to 100 ASNs, so the UI can name ASNs that appear only in BGP
+  data. (ui request 1, PR 11.)
+- `MeshCell.onRegionAsn` (`boolean | null`): whether the latest sample's AS path contains the
+  cell's region ASN. (ui request 2, PR 11.)
+
 ## 1.4.0 (Phase 3: enrichment lookups)
 
 Source-breaking for code that builds a `Providers` object (only `createProviders` and test

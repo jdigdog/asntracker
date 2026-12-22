@@ -14,6 +14,7 @@ export * from './domain/event';
 export * from './domain/incident';
 export * from './domain/audit';
 export * from './domain/settings';
+export * from './domain/asn';
 
 export * from './hash';
 export * from './schedule';

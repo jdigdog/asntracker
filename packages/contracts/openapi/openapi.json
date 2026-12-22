@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Route monitor API",
-    "version": "1.4.0",
+    "version": "1.5.0",
     "description": "Read routes and /api/admin/* for the route monitor. Every request needs a valid Cloudflare Access token; admin routes need the admin role. Generated from packages/contracts/src/api/routes.ts; do not edit by hand."
   },
   "tags": [
@@ -168,6 +168,51 @@
         "type": "integer",
         "minimum": 0,
         "maximum": 4294967295
+      },
+      "AsnInfo": {
+        "type": "object",
+        "properties": {
+          "asn": {
+            "$ref": "#/components/schemas/Asn"
+          },
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "role": {
+            "$ref": "#/components/schemas/AsnRole"
+          }
+        },
+        "required": [
+          "asn",
+          "name",
+          "role"
+        ]
+      },
+      "AsnListResponse": {
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AsnInfo"
+            }
+          }
+        },
+        "required": [
+          "items"
+        ]
+      },
+      "AsnRole": {
+        "type": "string",
+        "enum": [
+          "region",
+          "excluded_source",
+          "probe_network",
+          "other"
+        ]
       },
       "AuditAction": {
         "type": "string",
@@ -2207,6 +2252,12 @@
               "number",
               "null"
             ]
+          },
+          "onRegionAsn": {
+            "type": [
+              "boolean",
+              "null"
+            ]
           }
         },
         "required": [
@@ -2216,7 +2267,8 @@
           "sampleId",
           "measuredAt",
           "lossPct",
-          "rttAvgMs"
+          "rttAvgMs",
+          "onRegionAsn"
         ]
       },
       "MeshCellState": {
@@ -4561,6 +4613,101 @@
         }
       }
     },
+    "/api/asns": {
+      "get": {
+        "operationId": "listAsns",
+        "summary": "Names and campaign roles for up to 100 ASNs, for labelling. Names may be null until known.",
+        "tags": [
+          "read"
+        ],
+        "security": [
+          {
+            "cloudflareAccess": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "campaignId",
+            "in": "query",
+            "required": true,
+            "description": "Campaign id; roles are relative to it.",
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 200
+            }
+          },
+          {
+            "name": "asns",
+            "in": "query",
+            "required": true,
+            "description": "Comma-separated ASNs, at most 100.",
+            "schema": {
+              "type": "string",
+              "pattern": "^\\d{1,10}(,\\d{1,10}){0,99}$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "ASN directory entries, in request order, one per distinct ASN.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AsnListResponse"
+                },
+                "example": {
+                  "items": [
+                    {
+                      "asn": 64500,
+                      "name": "EXAMPLE-REGION-NET",
+                      "role": "region"
+                    },
+                    {
+                      "asn": 64496,
+                      "name": null,
+                      "role": "other"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid parameters.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "example": {
+                  "error": {
+                    "code": "bad_request",
+                    "message": "invalid query parameter: at"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No valid Access token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "example": {
+                  "error": {
+                    "code": "unauthenticated",
+                    "message": "missing or invalid Access token"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/mesh": {
       "get": {
         "operationId": "getMesh",
@@ -4668,7 +4815,8 @@
                       "sampleId": 1001,
                       "measuredAt": "2027-01-09T17:02:31Z",
                       "lossPct": 0,
-                      "rttAvgMs": 10.4
+                      "rttAvgMs": 10.4,
+                      "onRegionAsn": true
                     }
                   ]
                 }

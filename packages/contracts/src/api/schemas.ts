@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { Asn, Cidr, Cursor, Id, IsoTimestamp, Json, RowId, pageOf } from '../common';
 import { ResourceDefinition } from '../admin/resource';
+import { AsnInfo } from '../domain/asn';
 import { AuditEntry, Role } from '../domain/audit';
 import { BgpState, CoverageGap } from '../domain/bgp';
 import { Campaign, Port, ProbeProtocol, ProbeType } from '../domain/campaign';
@@ -41,6 +42,9 @@ export const HealthResponse = z
   .meta({ id: 'HealthResponse' });
 export type HealthResponse = z.infer<typeof HealthResponse>;
 
+export const AsnListResponse = z.object({ items: z.array(AsnInfo) }).meta({ id: 'AsnListResponse' });
+export type AsnListResponse = z.infer<typeof AsnListResponse>;
+
 export const CampaignListResponse = z.object({ items: z.array(Campaign) }).meta({ id: 'CampaignListResponse' });
 export type CampaignListResponse = z.infer<typeof CampaignListResponse>;
 
@@ -63,6 +67,11 @@ export const MeshCell = z
     measuredAt: IsoTimestamp.nullable(),
     lossPct: z.number().nullable(),
     rttAvgMs: z.number().nullable(),
+    /**
+     * Whether the latest sample's AS path contains the cell's region ASN: true when it does,
+     * false when it does not, null when there is no reached sample with an AS path.
+     */
+    onRegionAsn: z.boolean().nullable(),
   })
   .meta({ id: 'MeshCell' });
 export type MeshCell = z.infer<typeof MeshCell>;
