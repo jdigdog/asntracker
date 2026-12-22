@@ -1,4 +1,4 @@
-import { isDue, type DurableSlot, type ModuleContext, type WorkerModule } from '@routemon/contracts';
+import { isDue, type ModuleContext, type WorkerModule } from '@routemon/contracts';
 import { minuteFloor } from './ids';
 import { createStreamListener } from './listener';
 import { pollTick } from './poller';
@@ -15,20 +15,11 @@ import { pollTick } from './poller';
  *                        campaign, open only around windows
  */
 
-/**
- * Client for a Durable Object slot. Not in ModuleContext yet (contract request in the PR); when
- * the worker provides `durables.streamListener`, the cron arms the listeners with it.
- */
-export interface DurableClient {
-  fetch(name: string, request: Request): Promise<Response>;
-}
-type WithDurables = ModuleContext & { durables?: Partial<Record<DurableSlot, DurableClient>> };
-
 /** Re-arms each campaign's listener hourly; it then schedules itself from the region windows. */
 export const ARM_PERIOD_MINUTES = 60;
 
 export async function armListeners(ctx: ModuleContext, at: Date): Promise<number> {
-  const client = (ctx as WithDurables).durables?.streamListener;
+  const client = ctx.durables?.streamListener;
   if (!client || !isDue(minuteFloor(at), ARM_PERIOD_MINUTES)) return 0;
   let armed = 0;
   for (const c of await ctx.repos.campaigns.list()) {
@@ -46,15 +37,12 @@ export async function armListeners(ctx: ModuleContext, at: Date): Promise<number
   return armed;
 }
 
-/**
- * The streamListener Durable Object behaviour. Not yet claimed through `durable` below:
- * apps/worker/src/runtime.test.ts (Lead-owned) still asserts the slot is unclaimed. Claiming it
- * is the one-line change `durable: { streamListener: listener }`, requested in the PR.
- */
+/** The streamListener Durable Object behaviour, claimed through `durable` below. */
 export const listener = createStreamListener();
 
 export const module: WorkerModule = {
   name: 'bgp',
+  durable: { streamListener: listener },
   async onCron(ctx, at) {
     const [polled, armed] = await Promise.allSettled([pollTick(ctx, at), armListeners(ctx, at)]);
     if (polled.status === 'rejected') ctx.log.error('bgp: poll tick failed', { error: String(polled.reason) });

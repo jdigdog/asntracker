@@ -3,6 +3,14 @@
 Every change to `packages/contracts` is recorded here. Breaking changes bump the major
 version, and queue message schema changes bump `MESSAGE_VERSION`.
 
+## 1.2.0 (Phase 3: stream listener wiring)
+
+Additive; no module changes needed.
+
+- `DurableClient` interface and `ModuleContext.durables`, a client per Durable Object slot.
+  The worker fills `durables.streamListener` from the `BGP_STREAM` binding, so the bgp
+  module's cron can arm the per-campaign stream listener. (bgp contract request 1, PR 8.)
+
 ## 1.1.0 (Phase 0 review)
 
 Additive; no module changes needed.

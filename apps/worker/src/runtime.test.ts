@@ -3,6 +3,7 @@ import { FakeBus, captureLogger, createTestContext, createTestDb } from '@routem
 import { createRepositories, createSettingsReader } from '@routemon/storage';
 import { describe, expect, it } from 'vitest';
 import { MODULES } from './index';
+import { listener as bgpListener } from './modules/bgp/index';
 import { bindingForType, dispatchBatch, durableHandler, routeApi, runCron, type QueueMessageLike } from './runtime';
 
 function ctx(): ModuleContext & { log: ReturnType<typeof captureLogger> } {
@@ -125,7 +126,7 @@ describe('runCron and routeApi', () => {
   it('refuses two modules claiming one durable slot', () => {
     const h = { alarm: async () => {} };
     expect(() => durableHandler([{ name: 'bgp', durable: { streamListener: h } }, { name: 'ai', durable: { streamListener: h } }], 'streamListener')).toThrow();
-    expect(durableHandler(MODULES, 'streamListener')).toBeNull();
+    expect(durableHandler(MODULES, 'streamListener')).toBe(bgpListener);
   });
 });
 
