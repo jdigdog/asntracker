@@ -30,8 +30,9 @@ async function audit() {
 const pages: [string, string, () => Promise<unknown>][] = [
   ['mesh', hashOf('/mesh', { campaign, at: '2027-01-09T17:20:00Z', ...win }), () => screen.findByRole('table', { name: /Mesh at/ })],
   ['timeline', hashOf('/timeline', { campaign, region: region.id, source: event.sourceId!, ...win }), () => screen.findByRole('heading', { name: /Events/ })],
-  ['drill-down hops', hashOf('/drill', { campaign, event: event.id }), () => screen.findByRole('region', { name: /^After/ })],
-  ['drill-down sankey', hashOf('/drill', { campaign, event: event.id, tab: 'sankey', prefix: data.watchedPrefixes[0]!.prefix }), () => screen.findByRole('table', { name: 'AS_PATH links' })],
+  ['drill-down hops', hashOf('/drill', { campaign, event: event.id }), () => screen.findByRole('region', { name: /^After/ }).then(() => screen.findAllByText('region ASN'))],
+  // Ready once the ASN directory has answered (role tags and the role colour key are drawn).
+  ['drill-down sankey', hashOf('/drill', { campaign, event: event.id, tab: 'sankey', prefix: data.watchedPrefixes[0]!.prefix }), () => screen.findByRole('list', { name: 'Network colours by role' })],
   ['incidents', hashOf('/incidents', { campaign }), () => screen.findByRole('list', { name: /newest first/ })],
   ['incident', hashOf(`/incidents/${encodeURIComponent(data.incidents[0]!.id)}`, { campaign }), () => screen.findByRole('heading', { name: 'Facts' })],
   ['report', hashOf('/report', { campaign, wave: region.windowStart.slice(0, 10) }), () => screen.findByRole('table', { name: 'Prefixes' })],
@@ -142,6 +143,8 @@ describe('contrast (WCAG AA) in both themes', () => {
       expect(contrast(t.focus, t.surface)).toBeGreaterThanOrEqual(3);
       expect(contrast(t.loss, t.surface)).toBeGreaterThanOrEqual(3);
       expect(new Set(t.paths).size).toBe(t.paths.length);
+      // Network role colours (Sankey, path graph, origin bands) are graphics too.
+      for (const c of [t.ok, ...Object.values(t.asnRoles)]) expect(contrast(c, t.surface), c).toBeGreaterThanOrEqual(3);
     });
   }
 });

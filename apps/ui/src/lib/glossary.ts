@@ -17,6 +17,10 @@ export const GLOSSARY = {
   firstSeen: 'When the region ASN was first seen in any AS_PATH for this region’s prefixes.',
   moas: 'Multiple origin AS: more than one ASN announces the same prefix at the same time. Expected briefly during a migration.',
   asPathShift: 'The networks a probe’s traffic crosses changed (a different sequence of ASNs).',
+  onNewAsn:
+    'On new ASN: the latest AS path shift moved this pair to a path that crosses the region ASN. This is the migration working as intended.',
+  shiftedElsewhere:
+    'Shifted elsewhere: the latest AS path shift moved this pair to a path that does not cross the region ASN (or whose networks are not known yet). Worth a look, not a fault by itself.',
   path: 'A distinct sequence of networks (AS path) seen by the probes. Each gets a short name, P1, P2 and so on.',
   loadBalanced: 'The probe alternated between two paths sample by sample. Usually ECMP load balancing, not a real route change.',
   unresolved: 'Hops that did not answer the probe. Usually the cloud provider’s internal network; not counted as loss.',

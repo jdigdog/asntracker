@@ -19,8 +19,9 @@ describe('a path change is findable in two clicks from the mesh overview', () =>
     const { server } = await renderApp({ hash: hashOf('/mesh', { campaign: campaignId, at, from, to: at }) });
 
     const table = await screen.findByRole('table', { name: /Mesh at/ });
-    const shifted = table.querySelector<HTMLAnchorElement>('a[data-state="path_shifted"]')!;
-    expect(shifted.getAttribute('aria-label')).toMatch(/Path shifted/);
+    // A shifted cell reads "On new ASN" or "Shifted elsewhere" (split by the region-ASN flag).
+    const shifted = table.querySelector<HTMLAnchorElement>('a[data-state="on_region_asn"], a[data-state="shifted_elsewhere"]')!;
+    expect(shifted.getAttribute('aria-label')).toMatch(/On new ASN|Shifted elsewhere/);
 
     // Click 1: the cell opens the pair in the region timeline.
     click(shifted);

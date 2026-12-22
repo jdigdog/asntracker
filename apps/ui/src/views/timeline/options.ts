@@ -1,5 +1,7 @@
 import type { api } from '@routemon/contracts';
 import { asLabel } from '../../lib/paths';
+import { asnColour } from '../../lib/asnColours';
+import { NO_ASN_NAMES, type AsnNames } from '../../lib/asnNames';
 import { byTime, fmtMs, fmtPct, fmtTick, fmtTime } from '../../lib/time';
 import type { Theme } from '../../theme/tokens';
 import { esc } from '../../lib/html';
@@ -32,11 +34,20 @@ export interface TimelineExtras {
   pathText?: (hash: string | null) => string;
   /** The region ASN, labelled as such in the origin panel. */
   regionAsn?: number;
+  /** ASN directory names and roles: origin labels and role colours. */
+  names?: AsnNames;
 }
 
 export function timelineOption(data: api.TimelineResponse, model: TimelineModel, t: Theme, extras: TimelineExtras = {}) {
   const pathText = extras.pathText ?? (() => '');
-  const originLabel = (asn: number) => (asn === extras.regionAsn ? `${asLabel(asn)} (region ASN, new)` : asLabel(asn));
+  const names = extras.names ?? NO_ASN_NAMES;
+  const originLabel = (asn: number) => (asn === extras.regionAsn ? `${names.label(asn)} (region ASN, new)` : names.label(asn));
+  // Origin bands take the network's role colour once the directory knows it (the region ASN is
+  // always "ok"), otherwise a palette slot by position.
+  const originColour = (asn: number, i: number) => {
+    const role = names.role(asn) ?? (asn === extras.regionAsn ? 'region' : null);
+    return role ? asnColour(t, asn, role) : t.paths[i % t.paths.length]!;
+  };
   const grids: object[] = [];
   const xAxes: object[] = [];
   const yAxes: object[] = [];
@@ -96,8 +107,8 @@ export function timelineOption(data: api.TimelineResponse, model: TimelineModel,
       stack: 'origins',
       step: 'end',
       symbol: 'none',
-      lineStyle: { width: 1, color: t.paths[i % t.paths.length] },
-      itemStyle: { color: t.paths[i % t.paths.length] },
+      lineStyle: { width: 1, color: originColour(asn, i) },
+      itemStyle: { color: originColour(asn, i) },
       areaStyle: { opacity: 0.55 },
       endLabel: { show: true, formatter: asn === extras.regionAsn ? `${asLabel(asn)} (new)` : asLabel(asn), color: t.text, fontSize: 10 },
       data: states.map((s) => [s.polledAt, Math.round((s.origins.find((o) => o.asn === asn)?.peerShare ?? 0) * 1000) / 10]),

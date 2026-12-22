@@ -6,7 +6,8 @@ import { ViewState } from '../../components/ViewState';
 import { useAsync } from '../../lib/useAsync';
 import { fmtAgo, fmtMs, fmtPct, fmtTime, ms } from '../../lib/time';
 import { placeCard, useDismiss, type CardPlacement } from '../../lib/floating';
-import { CELL_STATES, STATE_META, type CellState } from '../../theme/tokens';
+import { CELL_STATES, displayState, STATE_META, type CellState } from '../../theme/tokens';
+import { InfoTip } from '../../components/InfoTip';
 import { Scrubber } from './Scrubber';
 import { regionLabel } from '../../lib/regions';
 
@@ -72,7 +73,10 @@ function MeshBody({ state }: { state: ReturnType<typeof useAsync<api.MeshRespons
 
 function MeshSummary({ cells }: { cells: api.MeshResponse['cells'] }) {
   const counts = new Map<CellState, number>();
-  for (const c of cells) counts.set(c.state, (counts.get(c.state) ?? 0) + 1);
+  for (const c of cells) {
+    const s = displayState(c);
+    counts.set(s, (counts.get(s) ?? 0) + 1);
+  }
   return (
     <ul class="mesh-summary" aria-label="Cells by state">
       {CELL_STATES.filter((s) => counts.get(s)).map((s) => (
@@ -94,7 +98,10 @@ export function MeshLegend() {
             <dt>
               <StateBadge state={s} />
             </dt>
-            <dd>{STATE_META[s].description}</dd>
+            <dd>
+              {STATE_META[s].description}
+              {STATE_META[s].term && <InfoTip term={STATE_META[s].term} label={STATE_META[s].label} />}
+            </dd>
           </div>
         ))}
       </dl>
@@ -192,7 +199,7 @@ function MeshGrid({ data }: { data: api.MeshResponse }) {
               </th>
               {targets.map((t, ci) => {
                 const cell = cells.get(`${s.id}|${t.id}`);
-                const state: CellState = cell?.state ?? 'no_data';
+                const state: CellState = displayState(cell);
                 const meta = STATE_META[state];
                 const detail = [
                   meta.label,
@@ -260,7 +267,7 @@ function CellCard({
   at: string;
   style: Record<string, string>;
 }) {
-  const state: CellState = cell?.state ?? 'no_data';
+  const state: CellState = displayState(cell);
   const meta = STATE_META[state];
   const probe = source.lastProbe;
   const probeDiffers = probe?.network && probe.network !== source.networkName;
@@ -296,6 +303,12 @@ function CellCard({
               {probe.network}
               {probe.city ? `, ${probe.city}` : ''}
             </dd>
+          </>
+        )}
+        {region && (
+          <>
+            <dt>Region ASN on path</dt>
+            <dd>{cell?.onRegionAsn === true ? `yes, AS${region.asn}` : cell?.onRegionAsn === false ? `no, AS${region.asn} not crossed` : 'not known'}</dd>
           </>
         )}
         <dt>Loss</dt>

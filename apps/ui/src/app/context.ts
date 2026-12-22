@@ -1,6 +1,7 @@
 import type { Campaign, Region, api } from '@routemon/contracts';
 import { createContext } from 'preact';
 import { useContext } from 'preact/hooks';
+import type { AsnDirectory } from '../lib/asnDirectory';
 import type { Theme, ThemeName } from '../theme/tokens';
 import type { MeshCache } from './meshCache';
 import type { Query, Route } from './router';
@@ -26,6 +27,8 @@ export interface AppState {
   setRange(range: { from: string; to: string }): void;
   /** Mesh at an instant, cached in the shell (see meshCache.ts). */
   mesh: MeshCache;
+  /** ASN names and roles, cached per campaign for the session (see lib/asnDirectory.ts). */
+  asnDirectory: AsnDirectory;
 }
 
 export const AppContext = createContext<AppState | null>(null);

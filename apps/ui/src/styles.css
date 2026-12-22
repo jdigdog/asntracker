@@ -566,10 +566,15 @@ details > summary {
   background: var(--state-unchanged-fill);
   color: var(--state-unchanged-ink);
 }
-.state-path_shifted.state-badge,
-.state-path_shifted a {
-  background: var(--state-path_shifted-fill);
-  color: var(--state-path_shifted-ink);
+.state-on_region_asn.state-badge,
+.state-on_region_asn a {
+  background: var(--state-on_region_asn-fill);
+  color: var(--state-on_region_asn-ink);
+}
+.state-shifted_elsewhere.state-badge,
+.state-shifted_elsewhere a {
+  background: var(--state-shifted_elsewhere-fill);
+  color: var(--state-shifted_elsewhere-ink);
 }
 .state-degraded.state-badge,
 .state-degraded a {

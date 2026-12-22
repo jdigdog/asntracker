@@ -2,8 +2,11 @@ import type { Path } from '@routemon/contracts';
 import { useMemo, useRef, useState } from 'preact/hooks';
 import { InfoTip } from '../../components/InfoTip';
 import { placeCard, useDismiss, type CardPlacement } from '../../lib/floating';
-import { asLabel, asnPaletteIndex, asPathOf } from '../../lib/paths';
-import { THEMES } from '../../theme/tokens';
+import { useApp } from '../../app/context';
+import { asnColour } from '../../lib/asnColours';
+import { NO_ASN_NAMES, type AsnNames } from '../../lib/asnNames';
+import { asPathOf } from '../../lib/paths';
+import { ASN_ROLE_META } from '../../theme/tokens';
 import { layoutPathGraph, type GraphNode, type Side } from '../../lib/pathGraph';
 import { fmtMs, fmtPct } from '../../lib/time';
 
@@ -13,8 +16,6 @@ const PAD_X = 48;
 const PAD_Y = 34;
 const R = 13;
 
-/** Stable colour per network, the same slot the Sankey uses (both themes have equal palettes). */
-export const asnColour = (asn: number | null) => (asn === null ? 'var(--text-muted)' : `var(--path-${asnPaletteIndex(asn, THEMES.light.paths.length)})`);
 
 const SIDE_TEXT: Record<Side, string> = {
   both: 'In both paths',
@@ -28,11 +29,18 @@ function nodeTitle(n: GraphNode): string {
   return n.hop?.address ?? `hop ${n.ttlFrom}`;
 }
 
-function nodeLabel(n: GraphNode, compare: boolean): string {
+function roleText(names: AsnNames, asn: number | null): string | null {
+  const role = names.role(asn);
+  return role && role !== 'other' ? ASN_ROLE_META[role].label : null;
+}
+
+function nodeLabel(n: GraphNode, compare: boolean, names: AsnNames): string {
   const h = n.hop;
   const parts = [nodeTitle(n)];
   if (h?.hostname) parts.push(h.hostname);
-  if (n.asn !== null) parts.push(`${asLabel(n.asn)}${n.asnName ? ` ${n.asnName}` : ''}`);
+  if (n.asn !== null) parts.push(names.label(n.asn, n.asnName));
+  const role = roleText(names, n.asn);
+  if (role) parts.push(role);
   if (n.kind === 'hop') parts.push(`hop ${n.ttlFrom}`, `loss ${fmtPct(h?.lossPct)}`, `average RTT ${fmtMs(h?.rttAvgMs)}`);
   if (n.kind === 'silent') parts.push(`hops ${n.ttlFrom} to ${n.ttlTo} did not answer; not counted as loss`);
   if (compare && n.kind !== 'source') parts.push(SIDE_TEXT[n.side]);
@@ -42,10 +50,12 @@ function nodeLabel(n: GraphNode, compare: boolean): string {
 /**
  * Path visualization: the probe on the left, the target on the right, one node per answering
  * address. Shared hops run along the middle; hops the old path used sit above with dashed red
- * links, hops the new path uses sit below with green links. Node colour is the network (AS), a
- * red ring is loss. The hop tables below carry the same data as text.
+ * links, hops the new path uses sit below with green links. Node colour is the network (AS), by
+ * campaign role where known; a red ring is loss. The hop tables below carry the same data as text.
  */
-export function PathGraph({ before, after }: { before: Path | null; after: Path | null }) {
+export function PathGraph({ before, after, names = NO_ASN_NAMES }: { before: Path | null; after: Path | null; names?: AsnNames }) {
+  const { theme } = useApp();
+  const colour = (asn: number | null) => asnColour(theme, asn, names.role(asn));
   const g = useMemo(() => layoutPathGraph(before, after), [before, after]);
   const [card, setCard] = useState<{ n: GraphNode; place: CardPlacement } | null>(null);
   // Roving focus: one tab stop for the graph, arrow keys move along it in reading order.
@@ -90,7 +100,7 @@ export function PathGraph({ before, after }: { before: Path | null; after: Path 
     <section class="path-graph" aria-labelledby="path-graph-h">
       <div class="heading-row">
         <h2 id="path-graph-h">Path visualization</h2>
-        <InfoTip text="Each circle is a router that answered the probe, left to right from the probe to the target. Colour is the network (AS) it belongs to; a red ring means it lost packets. Hover or focus a circle for details." label="path visualization" />
+        <InfoTip text="Each circle is a router that answered the probe, left to right from the probe to the target. Colour is the network (AS) it belongs to: green for the region ASN, and one colour each for excluded and probe networks, as the network list below says. A red ring means it lost packets. Hover or focus a circle for details." label="path visualization" />
       </div>
       {g.compare && (
         <p class="muted small path-graph-key">
@@ -125,7 +135,7 @@ export function PathGraph({ before, after }: { before: Path | null; after: Path 
           {g.nodes.map((n) => {
             const p = pos.get(n.id)!;
             const loss = n.hop?.lossPct ?? 0;
-            const sub = n.kind === 'hop' ? [n.asn !== null ? asLabel(n.asn) : null, n.hop?.rttAvgMs != null ? fmtMs(n.hop.rttAvgMs) : null].filter(Boolean).join(' \u00b7 ') : '';
+            const sub = n.kind === 'hop' ? [n.asn !== null ? `AS${n.asn}` : null, n.hop?.rttAvgMs != null ? fmtMs(n.hop.rttAvgMs) : null].filter(Boolean).join(' \u00b7 ') : '';
             return (
               <g
                 key={n.id}
@@ -134,7 +144,7 @@ export function PathGraph({ before, after }: { before: Path | null; after: Path 
                 data-node={n.id}
                 tabindex={order[active]?.id === n.id ? 0 : -1}
                 role="img"
-                aria-label={nodeLabel(n, g.compare)}
+                aria-label={nodeLabel(n, g.compare, names)}
                 onMouseEnter={(e) => show(n, e.currentTarget)}
                 onMouseLeave={hide}
                 onFocus={(e) => (setActive(order.indexOf(n)), show(n, e.currentTarget))}
@@ -144,7 +154,7 @@ export function PathGraph({ before, after }: { before: Path | null; after: Path 
                 {n.kind === 'silent' ? (
                   <rect x={-R} y={-R} width={R * 2} height={R * 2} rx={4} class="pg-silent" />
                 ) : (
-                  <circle r={R} style={{ fill: n.kind === 'source' ? 'var(--text)' : asnColour(n.asn) }} class={loss > 0 ? 'pg-loss' : undefined} />
+                  <circle r={R} style={{ fill: n.kind === 'source' ? 'var(--text)' : colour(n.asn) }} class={loss > 0 ? 'pg-loss' : undefined} />
                 )}
                 {n.kind === 'silent' && (
                   <text class="pg-glyph" y={4}>
@@ -173,21 +183,23 @@ export function PathGraph({ before, after }: { before: Path | null; after: Path 
         <ul class="network-key" aria-label="Networks on these paths">
           {networks.map(([asn, e]) => (
             <li key={asn}>
-              <span class="swatch" style={{ background: asnColour(asn) }} aria-hidden="true" /> <strong>{asLabel(asn)}</strong> {e.name ?? <span class="muted">name pending</span>}
+              <span class="swatch" style={{ background: colour(asn) }} aria-hidden="true" /> <strong>AS{asn}</strong>{' '}
+              {names.name(asn, e.name) ?? <span class="muted">name pending</span>}
+              {roleText(names, asn) && <span class={`tag tag-role tag-role-${names.role(asn)}`}>{roleText(names, asn)}</span>}
               {e.change === 'added' && <span class="tag tag-added">+ added</span>}
               {e.change === 'removed' && <span class="tag tag-removed">{'\u2212'} removed</span>}
             </li>
           ))}
         </ul>
       )}
-      {card && <NodeCard n={card.n} compare={g.compare} style={card.place} />}
+      {card && <NodeCard n={card.n} compare={g.compare} style={card.place} names={names} />}
     </section>
   );
 }
 
 const truncate = (s: string, n: number) => (s.length > n ? `${s.slice(0, n - 1)}\u2026` : s);
 
-function NodeCard({ n, compare, style }: { n: GraphNode; compare: boolean; style: Record<string, string> }) {
+function NodeCard({ n, compare, style, names }: { n: GraphNode; compare: boolean; style: Record<string, string>; names: AsnNames }) {
   const h = n.hop;
   const b = n.beforeHop;
   const rttChanged = compare && n.side === 'both' && b?.rttAvgMs != null && h?.rttAvgMs != null && Math.abs(b.rttAvgMs - h.rttAvgMs) >= 0.5;
@@ -202,8 +214,8 @@ function NodeCard({ n, compare, style }: { n: GraphNode; compare: boolean; style
           <>
             <dt>Network</dt>
             <dd>
-              {asLabel(n.asn)}
-              {n.asnName ? ` ${n.asnName}` : ''}
+              {names.label(n.asn, n.asnName)}
+              {roleText(names, n.asn) ? ` (${roleText(names, n.asn)})` : ''}
             </dd>
           </>
         )}

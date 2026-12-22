@@ -68,16 +68,17 @@ export function pathLabels(hashes: Iterable<string | null>): Map<string, { label
   return out;
 }
 
-/** One stable palette slot per ASN, so a network has the same colour in every chart. */
-export const asnPaletteIndex = (asn: number, size: number) => asn % size;
-
 export const asLabel = (asn: number | null | undefined) => (asn === null || asn === undefined ? 'Unknown AS' : `AS${asn}`);
 
 /**
  * Names each distinct AS path (by hash) in words, from one hop path per hash: the networks that
  * set it apart from the other paths, e.g. "via <ASN> <network name>". Empty when unknown.
  */
-export function describePaths(paths: readonly (readonly [string, Path | null])[]): (hash: string | null) => string {
+export function describePaths(
+  paths: readonly (readonly [string, Path | null])[],
+  /** Directory name for an ASN, preferred over the hop's enriched name when given. */
+  nameOf: (asn: number) => string | null = () => null,
+): (hash: string | null) => string {
   const info = new Map<string, { asns: number[]; names: Map<number, string> }>();
   for (const [hash, path] of paths) {
     if (!path) continue;
@@ -92,7 +93,12 @@ export function describePaths(paths: readonly (readonly [string, Path | null])[]
     if (!i || i.asns.length === 0) return '';
     const distinct = i.asns.filter((a) => !common.has(a));
     const shown = distinct.length ? distinct : i.asns;
-    return `via ${shown.map((a) => (i.names.get(a) ? `${asLabel(a)} ${i.names.get(a)}` : asLabel(a))).join(' \u2192 ')}`;
+    return `via ${shown
+      .map((a) => {
+        const name = nameOf(a) ?? i.names.get(a);
+        return name ? `${asLabel(a)} ${name}` : asLabel(a);
+      })
+      .join(' \u2192 ')}`;
   };
 }
 

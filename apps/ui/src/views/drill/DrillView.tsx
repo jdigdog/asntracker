@@ -4,10 +4,12 @@ import { call } from '../../api/client';
 import { useApp } from '../../app/context';
 import { Chart } from '../../components/Chart';
 import { ViewState } from '../../components/ViewState';
-import { asLabel, asnPaletteIndex, asPathOf, diffPaths, groupHops, type PathDiff } from '../../lib/paths';
+import { asPathOf, diffPaths, groupHops, type PathDiff } from '../../lib/paths';
+import { asnColour } from '../../lib/asnColours';
+import { NO_ASN_NAMES, useAsnNames, type AsnNames } from '../../lib/asnNames';
 import { fmtMs, fmtPct, fmtTime, MINUTE, toIso } from '../../lib/time';
 import { useAsync } from '../../lib/useAsync';
-import type { Theme } from '../../theme/tokens';
+import { ASN_ROLE_META, type Theme } from '../../theme/tokens';
 import { EVENT_LABEL } from '../timeline/model';
 import { InfoTip } from '../../components/InfoTip';
 import { esc } from '../../lib/html';
@@ -168,6 +170,8 @@ function DrillHeading({ pair }: { pair: PathPair }) {
 function HopsTab({ pair }: { pair: PathPair }) {
   const before = pair.before?.path ?? null;
   const after = pair.after?.path ?? null;
+  // Every network on either path, named in one directory call.
+  const names = useAsnNames([...(before?.hops ?? []), ...(after?.hops ?? [])].map((h) => h.asn));
   if (!before && !after) {
     return (
       <ViewState kind="empty" title="No hop path for this item">
@@ -176,9 +180,9 @@ function HopsTab({ pair }: { pair: PathPair }) {
     );
   }
   const unenriched = [before, after].some((p) => p && p.enrichedAt === null);
-  const names = new Map<number, string>();
-  for (const p of [before, after]) for (const h of p?.hops ?? []) if (h.asn !== null && h.asnName) names.set(h.asn, h.asnName);
-  const named = (a: number) => (names.get(a) ? `${asLabel(a)} ${names.get(a)}` : asLabel(a));
+  const hopNames = new Map<number, string>();
+  for (const p of [before, after]) for (const h of p?.hops ?? []) if (h.asn !== null && h.asnName) hopNames.set(h.asn, h.asnName);
+  const named = (a: number) => names.label(a, hopNames.get(a));
   const asPath = (p: Path | null, mark: Set<number>, Tag: 'del' | 'ins') => {
     if (!p) return 'not available';
     const asns = asPathOf(p.hops);
@@ -207,20 +211,34 @@ function HopsTab({ pair }: { pair: PathPair }) {
           <dd>{asPath(after, pair.diff.addedAsns, 'ins')}</dd>
         </div>
       </dl>
-      <PathGraph before={before} after={after} />
+      <PathGraph before={before} after={after} names={names} />
       <div class="heading-row">
         <h2 class="hop-tables-h">Hop tables</h2>
         <InfoTip text="TTL is the hop number: how many routers away from the probe each address is." label="TTL" />
       </div>
       <div class="path-compare">
-        <PathColumn title="Before" side="before" path={before} sample={pair.before?.sample ?? null} diff={pair.diff} />
-        <PathColumn title="After" side="after" path={after} sample={pair.after?.sample ?? null} diff={pair.diff} />
+        <PathColumn title="Before" side="before" path={before} sample={pair.before?.sample ?? null} diff={pair.diff} names={names} />
+        <PathColumn title="After" side="after" path={after} sample={pair.after?.sample ?? null} diff={pair.diff} names={names} />
       </div>
     </>
   );
 }
 
-function PathColumn({ title, side, path, sample, diff }: { title: string; side: 'before' | 'after'; path: Path | null; sample: Sample | null; diff: PathDiff }) {
+function PathColumn({
+  title,
+  side,
+  path,
+  sample,
+  diff,
+  names,
+}: {
+  title: string;
+  side: 'before' | 'after';
+  path: Path | null;
+  sample: Sample | null;
+  diff: PathDiff;
+  names: AsnNames;
+}) {
   const heading = `${title}${sample ? ` (${fmtTime(sample.measuredAt)})` : ''}`;
   if (!path) {
     return (
@@ -260,8 +278,8 @@ function PathColumn({ title, side, path, sample, diff }: { title: string; side: 
           return (
             <li key={i} class={`as-block${mark ? ` as-block-${mark}` : ''}`}>
               <h3>
-                {asLabel(b.asn)}
-                {b.asnName ? ` ${b.asnName}` : ''}
+                {names.label(b.asn, b.asnName)}
+                <RoleTag role={names.role(b.asn)} />
                 {mark && <span class={`tag tag-${mark}`}>{mark === 'added' ? '+ Added' : '\u2212 Removed'}</span>}
               </h3>
               <table class="data-table hop-table">
@@ -301,9 +319,24 @@ function PathColumn({ title, side, path, sample, diff }: { title: string; side: 
 
 const asnOf = (nodeId: string) => Number(nodeId.split(':')[1]);
 
-export function sankeyOption(data: api.AsPathsResponse, t: Theme, regionAsn?: number) {
+/** Role tag next to a network's name (transit networks and unknown roles carry none). */
+export function RoleTag({ role }: { role: ReturnType<AsnNames['role']> }) {
+  if (!role || role === 'other') return null;
+  return (
+    <span class={`tag tag-role tag-role-${role}`} title={ASN_ROLE_META[role].description}>
+      {ASN_ROLE_META[role].label}
+    </span>
+  );
+}
+
+const SANKEY_LABEL_MAX = 26;
+const clip = (s: string, n: number) => (s.length > n ? `${s.slice(0, n - 1)}\u2026` : s);
+
+export function sankeyOption(data: api.AsPathsResponse, t: Theme, regionAsn?: number, names: AsnNames = NO_ASN_NAMES) {
   const asn = new Map(data.nodes.map((n) => [n.id, n.asn]));
-  const label = (a: number) => (a === regionAsn ? `AS${a} (region ASN)` : `AS${a}`);
+  const label = (a: number) => (a === regionAsn ? `${names.label(a)} (region ASN)` : names.label(a));
+  // The region ASN is a region-role ASN even before the directory answers.
+  const roleOf = (a: number) => names.role(a) ?? (a === regionAsn ? 'region' : null);
   const throughput = new Map<string, number>();
   for (const l of data.links) {
     throughput.set(l.source, (throughput.get(l.source) ?? 0) + l.value);
@@ -330,16 +363,21 @@ export function sankeyOption(data: api.AsPathsResponse, t: Theme, regionAsn?: nu
         bottom: 16,
         nodeAlign: 'left',
         emphasis: { focus: 'adjacency' },
-        label: { color: t.text, formatter: (p: { name: string }) => label(asn.get(p.name) ?? asnOf(p.name)) },
+        label: {
+          color: t.text,
+          formatter: (p: { name: string }) => {
+            const a = asn.get(p.name) ?? asnOf(p.name);
+            return `${clip(names.label(a), SANKEY_LABEL_MAX)}${a === regionAsn ? ' (region ASN)' : ''}`;
+          },
+        },
         itemStyle: { borderColor: t.border },
         lineStyle: { color: 'gradient', opacity: 0.45 },
-        // One colour per ASN wherever it sits in the path, and the region ASN always in the "ok" colour.
+        // One colour per ASN wherever it sits in the path: by campaign role where known (the
+        // region ASN always in the "ok" colour, this region's with a heavy outline).
         data: data.nodes.map((n) => ({
           name: n.id,
           itemStyle:
-            n.asn === regionAsn
-              ? { color: t.ok, borderColor: t.text, borderWidth: 2 }
-              : { color: t.paths[asnPaletteIndex(n.asn, t.paths.length)] },
+            n.asn === regionAsn ? { color: t.ok, borderColor: t.text, borderWidth: 2 } : { color: asnColour(t, n.asn, roleOf(n.asn)) },
         })),
         links: data.links.map((l) => ({ source: l.source, target: l.target, value: l.value })),
       },
@@ -377,7 +415,17 @@ function SankeyTab({ pair, prefix }: { pair: PathPair; prefix: string | null }) 
     [chosen, from, to],
   );
   const region = regions.find((r) => r.id === pair.regionId);
-  const option = useMemo(() => (sankey.data ? sankeyOption(sankey.data, theme, region?.asn) : null), [sankey.data, theme, region?.asn]);
+  // One directory call once the paths are in (and none when this session already named them).
+  const names = useAsnNames(sankey.data?.nodes.map((n) => n.asn) ?? [], !!sankey.data);
+  const option = useMemo(() => (sankey.data ? sankeyOption(sankey.data, theme, region?.asn, names) : null), [sankey.data, theme, region?.asn, names]);
+  const roles = useMemo(() => {
+    const seen = new Set<string>();
+    for (const n of sankey.data?.nodes ?? []) {
+      const r = names.role(n.asn) ?? (n.asn === region?.asn ? 'region' : null);
+      if (r && r !== 'other') seen.add(r);
+    }
+    return (['region', 'excluded_source', 'probe_network'] as const).filter((r) => seen.has(r));
+  }, [sankey.data, names, region?.asn]);
 
   if (!chosen) {
     if (incident.status === 'loading') return <ViewState kind="loading" />;
@@ -403,9 +451,21 @@ function SankeyTab({ pair, prefix }: { pair: PathPair; prefix: string | null }) 
       <h2>How route collectors reach {chosen}</h2>
       <p class="muted">
         AS paths seen from {fmtTime(from)} to {fmtTime(to)}
-        {region ? `; the region ASN is ${asLabel(region.asn)}, drawn with a heavy outline` : ''}. Left is the collector's peer, right is the origin
+        {region ? `; the region ASN is ${names.label(region.asn)}, drawn with a heavy outline` : ''}. Left is the collector's peer, right is the origin
         <InfoTip term="sankey" label="this chart" />. Hover a band for its path count.
       </p>
+      {roles.length > 0 && (
+        <ul class="network-key role-key" aria-label="Network colours by role">
+          {roles.map((r) => (
+            <li key={r}>
+              <span class="swatch" aria-hidden="true" style={{ background: r === 'region' ? theme.ok : theme.asnRoles[r] }} /> {ASN_ROLE_META[r].label}
+            </li>
+          ))}
+          <li>
+            <span class="swatch" aria-hidden="true" style={{ background: theme.paths[0] }} /> other colours: {ASN_ROLE_META.other.label}
+          </li>
+        </ul>
+      )}
       {option && <Chart option={option} height={Math.max(220, sankey.data.nodes.length * 34)} label={`AS_PATH Sankey for ${chosen}`} />}
       <table class="data-table">
         <caption>AS_PATH links</caption>
@@ -419,10 +479,13 @@ function SankeyTab({ pair, prefix }: { pair: PathPair; prefix: string | null }) 
         <tbody>
           {mergeAsLinks(sankey.data).map((l) => (
             <tr key={`${l.from}>${l.to}`}>
-              <td>{asLabel(l.from)}</td>
               <td>
-                {asLabel(l.to)}
-                {region && l.to === region.asn && <span class="tag tag-added">region ASN</span>}
+                {names.label(l.from)}
+                <RoleTag role={names.role(l.from)} />
+              </td>
+              <td>
+                {names.label(l.to)}
+                {region && l.to === region.asn ? <span class="tag tag-added">region ASN</span> : <RoleTag role={names.role(l.to)} />}
               </td>
               <td>{l.paths}</td>
             </tr>

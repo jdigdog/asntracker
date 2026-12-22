@@ -19,6 +19,10 @@ describe('charts request the visible range and resolution, never full history', 
     expect(reqs).toHaveLength(1);
     expect(reqs[0]!.query).toEqual({ from, to, resolution: 'raw' });
 
+    // Names arrive from one ASN directory call and redraw the chart; zoom after that settles.
+    await waitFor(() => expect(server.requests.filter((r) => r.path === '/api/asns')).toHaveLength(1), { timeout: 3000 });
+    await new Promise((r) => setTimeout(r, 50));
+
     // A zoom gesture loads only the zoomed range.
     const chart = await waitFor(() => {
       const c = charts.find((x) => Array.isArray((x.option as { grid?: unknown[] }).grid));

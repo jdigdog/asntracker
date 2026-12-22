@@ -252,8 +252,10 @@ export function createMockServer(data: MockData, opts: MockServerOptions = {}): 
 
   /**
    * ASN directory, like the real listAsns: distinct ASNs in request order, a role from the
-   * campaign's own data (first match wins), and a name from the enriched hops of any stored
-   * path (the mock's stand-in for the name lookup), null when no hop names it.
+   * campaign's own data (first match wins), and a name. The mock's stand-in for the name lookup:
+   * a hop's enriched name or a source's network name when the fixtures carry one, the region's
+   * name for a region ASN, otherwise a made-up documentation name for even ASNs and null for odd
+   * ones (the real lookup leaves some names null too).
    */
   function asnDirectory(campaignId: string, list: string): api.AsnListResponse {
     const campaign = data.campaigns.find((c) => c.id === campaignId);
@@ -267,7 +269,9 @@ export function createMockServer(data: MockData, opts: MockServerOptions = {}): 
     const names = new Map<number, string>();
     for (const p of data.paths) for (const h of p.hops) if (h.asn !== null && h.asnName && !names.has(h.asn)) names.set(h.asn, h.asnName);
     for (const s of data.sources) if (s.campaignId === campaign.id && s.asn !== null && s.networkName && !names.has(s.asn)) names.set(s.asn, s.networkName);
-    return { items: asns.map((asn) => ({ asn, name: names.get(asn) ?? null, role: roleSets.find(([, set]) => set.has(asn))?.[0] ?? 'other' })) };
+    for (const r of data.regions) if (r.campaignId === campaign.id && !names.has(r.asn)) names.set(r.asn, `${r.name.toUpperCase().replace(/[^A-Z0-9]+/g, '-')}-NET`);
+    const nameOf = (asn: number) => names.get(asn) ?? (asn % 2 === 0 ? `EXAMPLE-NET-${asn}` : null);
+    return { items: asns.map((asn) => ({ asn, name: nameOf(asn), role: roleSets.find(([, set]) => set.has(asn))?.[0] ?? 'other' })) };
   }
 
   function cadenceMinutes(mode: Sample['mode']) {

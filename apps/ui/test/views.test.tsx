@@ -25,8 +25,8 @@ describe.each(data.campaigns.map((c) => [c.id]))('scenario %s', (campaignId) => 
     const cells = table.querySelectorAll('td a[data-state]');
     expect(cells.length).toBe(sources.length * data.targets.filter((t) => t.campaignId === campaignId).length);
     // State is named in text for every cell, never colour alone.
-    for (const c of cells) expect(c.getAttribute('aria-label')).toMatch(/Unchanged|Path shifted|Degraded|Unreachable|No data|Learning/);
-    expect(table.querySelector('a[data-state="path_shifted"]')).not.toBeNull();
+    for (const c of cells) expect(c.getAttribute('aria-label')).toMatch(/Unchanged|On new ASN|Shifted elsewhere|Degraded|Unreachable|No data|Learning/);
+    expect(table.querySelector('a[data-state="on_region_asn"], a[data-state="shifted_elsewhere"]')).not.toBeNull();
     expect(table.querySelector('a[data-state="learning"]')).not.toBeNull();
     // Scrubber shades each region window in range.
     await waitFor(() => expect(charts.length).toBeGreaterThan(0));

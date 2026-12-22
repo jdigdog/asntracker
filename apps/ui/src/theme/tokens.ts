@@ -1,4 +1,5 @@
-import type { api } from '@routemon/contracts';
+import type { AsnRole, api } from '@routemon/contracts';
+import type { GlossaryTerm } from '../lib/glossary';
 
 /**
  * Colour tokens for both themes. CSS custom properties and chart options both read from here,
@@ -6,7 +7,20 @@ import type { api } from '@routemon/contracts';
  */
 
 export type ThemeName = 'light' | 'dark';
-export type CellState = api.MeshCellState;
+
+/**
+ * Mesh cell states as the UI shows them. The API's path_shifted is split by the cell's
+ * onRegionAsn flag: a shift onto a path through the region ASN is the migration doing what it
+ * should ("On new ASN"); any other shift ("Shifted elsewhere") is worth a look.
+ */
+export type CellState = Exclude<api.MeshCellState, 'path_shifted'> | 'on_region_asn' | 'shifted_elsewhere';
+
+/** The display state of a mesh cell (no cell reads as no data). */
+export function displayState(cell: Pick<api.MeshCell, 'state' | 'onRegionAsn'> | undefined): CellState {
+  if (!cell) return 'no_data';
+  if (cell.state === 'path_shifted') return cell.onRegionAsn === true ? 'on_region_asn' : 'shifted_elsewhere';
+  return cell.state;
+}
 
 export interface StateColours {
   fill: string;
@@ -36,12 +50,19 @@ export interface Theme {
   removed: StateColours;
   changed: StateColours;
   /**
-   * Mesh cell states. Calm states (unchanged, path shifted, no data, learning) are pale so that
-   * the problem states (degraded, unreachable) are the only saturated colours on the page.
+   * Mesh cell states. Calm states (unchanged, on new ASN, shifted elsewhere, no data, learning)
+   * are pale so that the problem states (degraded, unreachable) are the only saturated colours
+   * on the page.
    */
   states: Record<CellState, StateColours>;
   /** Distinct-path palette; every entry has 3:1 contrast with the surface. */
   paths: string[];
+  /**
+   * Network colours by campaign role (graphics, 3:1 with the surface). The region ASN is always
+   * `ok`; these two are reserved for their role, and transit networks take the other path
+   * palette entries (see lib/asnColours.ts).
+   */
+  asnRoles: { excluded_source: string; probe_network: string };
   /** Loss bars and RTT lines. */
   loss: string;
   rtt: string;
@@ -70,13 +91,15 @@ export const THEMES: Record<ThemeName, Theme> = {
     changed: { fill: '#fff1c2', ink: '#713f12' },
     states: {
       unchanged: { fill: '#dcefdf', ink: '#14532d' },
-      path_shifted: { fill: '#d6e4fb', ink: '#0b3d91' },
+      on_region_asn: { fill: '#d6e4fb', ink: '#0b3d91' },
+      shifted_elsewhere: { fill: '#f2e8d5', ink: '#5a3e0a' },
       degraded: { fill: '#f6b73c', ink: '#1b1f24' },
       unreachable: { fill: '#b3261e', ink: '#ffffff' },
       no_data: { fill: '#eef0f3', ink: '#3b4350' },
       learning: { fill: '#f0e8f7', ink: '#5b1a87' },
     },
     paths: ['#1557b0', '#c2410c', '#2e7d32', '#7b1fa2', '#00796b', '#ad1457', '#6d4c41', '#455a64'],
+    asnRoles: { excluded_source: '#6d4c41', probe_network: '#455a64' },
     loss: '#b3261e',
     rtt: '#1b1f24',
   },
@@ -102,22 +125,35 @@ export const THEMES: Record<ThemeName, Theme> = {
     changed: { fill: '#4a3a10', ink: '#ffe9a8' },
     states: {
       unchanged: { fill: '#1d3a26', ink: '#b9f0c8' },
-      path_shifted: { fill: '#1c2f52', ink: '#c4d9ff' },
+      on_region_asn: { fill: '#1c2f52', ink: '#c4d9ff' },
+      shifted_elsewhere: { fill: '#3a3222', ink: '#f0dcb4' },
       degraded: { fill: '#fdd663', ink: '#0f1115' },
       unreachable: { fill: '#ff8a80', ink: '#0f1115' },
       no_data: { fill: '#2a2f38', ink: '#c9ced6' },
       learning: { fill: '#33284a', ink: '#e3c8fd' },
     },
     paths: ['#8ab4ff', '#ffb26b', '#81c995', '#d7aefb', '#4dd0c4', '#f48fb1', '#c8b3a6', '#b0bec5'],
+    asnRoles: { excluded_source: '#c8b3a6', probe_network: '#b0bec5' },
     loss: '#ff8a80',
     rtt: '#e7e9ed',
   },
 };
 
 /** Text, glyph and accessible name for each mesh cell state. State is never colour alone. */
-export const STATE_META: Record<CellState, { label: string; glyph: string; description: string }> = {
+export const STATE_META: Record<CellState, { label: string; glyph: string; description: string; term?: GlossaryTerm }> = {
   unchanged: { label: 'Unchanged', glyph: '=', description: 'On a baseline path, no loss or latency event.' },
-  path_shifted: { label: 'Path shifted', glyph: '\u21c4', description: 'On the path the latest AS path shift moved it to.' },
+  on_region_asn: {
+    label: 'On new ASN',
+    glyph: '\u2192',
+    description: 'The latest AS path shift moved it to a path that crosses the region ASN: traffic has moved to the new ASN.',
+    term: 'onNewAsn',
+  },
+  shifted_elsewhere: {
+    label: 'Shifted elsewhere',
+    glyph: '\u21c4',
+    description: 'The latest AS path shift moved it to a path that does not cross the region ASN, or whose networks are not known yet.',
+    term: 'shiftedElsewhere',
+  },
   degraded: { label: 'Degraded', glyph: '!', description: 'Loss or latency above baseline for the latest sample.' },
   unreachable: { label: 'Unreachable', glyph: '\u2715', description: 'The latest sample did not reach the target.' },
   no_data: { label: 'No data', glyph: '\u2013', description: 'No usable sample near this instant. Not the same as no change.' },
@@ -125,3 +161,11 @@ export const STATE_META: Record<CellState, { label: string; glyph: string; descr
 };
 
 export const CELL_STATES = Object.keys(STATE_META) as CellState[];
+
+/** Text for each campaign role of an ASN; roles are always named next to their colour. */
+export const ASN_ROLE_META: Record<AsnRole, { label: string; description: string }> = {
+  region: { label: 'region ASN', description: 'The new origin ASN of a campaign region.' },
+  excluded_source: { label: 'excluded network', description: 'A network the campaign does not probe from (the legacy origin networks).' },
+  probe_network: { label: 'probe network', description: 'The network of one of the campaign’s source probes.' },
+  other: { label: 'transit or peer', description: 'Any other network on the path.' },
+};

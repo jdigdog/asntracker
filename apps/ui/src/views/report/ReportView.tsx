@@ -2,7 +2,7 @@ import type { Region, api } from '@routemon/contracts';
 import { call } from '../../api/client';
 import { useApp } from '../../app/context';
 import { ViewState } from '../../components/ViewState';
-import { asLabel } from '../../lib/paths';
+import { useAsnNames, type AsnNames } from '../../lib/asnNames';
 import { byTime, fmtDuration, fmtPct, fmtTime, minutesBetween, ms } from '../../lib/time';
 import { useAsync } from '../../lib/useAsync';
 import { EVENT_LABEL } from '../timeline/model';
@@ -29,6 +29,7 @@ export function ReportView() {
     (signal) => (wave ? Promise.all(wave.regions.map((r) => call('getRegionReport', { path: { regionId: r.id }, signal }))) : Promise.resolve([])),
     [wave?.id, regions.length],
   );
+  const names = useAsnNames(wave?.regions.map((r) => r.asn) ?? []);
 
   if (!regionsLoaded) return <ViewState kind="loading" title="Loading regions…" />;
   if (!wave) return <ViewState kind="empty" title="No windows in this campaign" />;
@@ -70,7 +71,7 @@ export function ReportView() {
           <WaveSummary reports={reports.data} />
           {reports.data.map((rep) => {
             const region = wave.regions.find((r) => r.id === rep.regionId)!;
-            return <RegionReport key={rep.regionId} region={region} report={rep} timelineHref={link('/timeline', { region: region.id, from: rep.window.start, to: rep.window.end })} />;
+            return <RegionReport key={rep.regionId} region={region} report={rep} timelineHref={link('/timeline', { region: region.id, from: rep.window.start, to: rep.window.end })} names={names} />;
           })}
         </>
       )}
@@ -121,12 +122,12 @@ function WaveSummary({ reports }: { reports: api.ReportResponse[] }) {
   );
 }
 
-function RegionReport({ region, report, timelineHref }: { region: Region; report: api.ReportResponse; timelineHref: string }) {
+function RegionReport({ region, report, timelineHref, names }: { region: Region; report: api.ReportResponse; timelineHref: string; names: AsnNames }) {
   const { link } = useApp();
   return (
     <section class="card report-region" aria-labelledby={`rep-${region.id}`}>
       <h2 id={`rep-${region.id}`}>
-        {regionLabel(region)} \u00b7 {asLabel(region.asn)}{' '}
+        {regionLabel(region)} \u00b7 {names.label(region.asn)}{' '}
         <span class="tag">{report.complete ? '\u2713 final' : '\u270e draft'}</span>
       </h2>
       <p class="muted">
