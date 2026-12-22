@@ -79,6 +79,14 @@ export const SettingsSchema = z
      * enriched paths; below it the baseline stays on probe paths.
      */
     'detect.baseline.min_enriched_samples': positiveInt.default(48),
+    // 1.7.0: public read.
+    /**
+     * ASN name lookups that /api/asns may send to the network per clock-aligned 5 minutes,
+     * counted in D1 across every isolate. Cached names cost nothing. Past it, names stay null
+     * until the window rolls, so public traffic cannot spend the API quota that BGP polling
+     * and enrichment need.
+     */
+    'api.asn_names.lookups_per_5min': positiveInt.default(60),
   })
   .meta({ id: 'Settings' });
 export type Settings = z.infer<typeof SettingsSchema>;

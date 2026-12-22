@@ -312,3 +312,31 @@ const extraTargetFields = [
   { name: 'createdAt', column: 'created_at', type: 'timestamp' as const, label: 'Created', required: true, readOnly: true, listed: false, filterable: false },
   { name: 'updatedAt', column: 'updated_at', type: 'timestamp' as const, label: 'Updated', required: true, readOnly: true, listed: false, filterable: false },
 ];
+
+describe('lookup quotas', () => {
+  const W1 = '2027-01-09T17:00:00.000Z';
+  const W2 = '2027-01-09T17:05:00.000Z';
+  const OLD = '2027-01-08T17:00:00.000Z';
+
+  it('grants up to the cap per window and key, then nothing', async () => {
+    const q = repos.lookupQuotas;
+    expect(await q.take('k', W1, 25, 30, OLD)).toBe(25);
+    expect(await q.take('k', W1, 25, 30, OLD)).toBe(5);
+    expect(await q.take('k', W1, 25, 30, OLD)).toBe(0);
+    expect(await q.take('other', W1, 3, 30, OLD)).toBe(3);
+    expect(await q.take('k', W2, 10, 30, OLD)).toBe(10);
+    expect(await q.take('k', W2, 0, 30, OLD)).toBe(0);
+    // A lowered cap grants nothing past what is already spent.
+    expect(await q.take('k', W2, 5, 8, OLD)).toBe(0);
+    // A first take is capped too.
+    expect(await q.take('k3', W1, 50, 4, OLD)).toBe(4);
+  });
+
+  it('prunes windows of the key older than pruneBefore', async () => {
+    const q = repos.lookupQuotas;
+    expect(await q.take('k', OLD, 5, 5, '2027-01-01T00:00:00.000Z')).toBe(5);
+    expect(await q.take('k', W1, 1, 5, W1)).toBe(1);
+    // The old window was deleted, so it starts over if asked again.
+    expect(await q.take('k', OLD, 5, 5, '2027-01-01T00:00:00.000Z')).toBe(5);
+  });
+});

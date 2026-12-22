@@ -251,10 +251,11 @@ export async function call(
   ctx: ModuleContext,
   method: string,
   path: string,
-  options: { token?: string | null; body?: unknown } = {},
+  options: { token?: string | null; body?: unknown; cookie?: string } = {},
 ): Promise<{ status: number; body: any; response: Response | null }> {
   const headers: Record<string, string> = {};
   if (options.token) headers['cf-access-jwt-assertion'] = options.token;
+  if (options.cookie) headers.cookie = options.cookie;
   if (options.body !== undefined) headers['content-type'] = 'application/json';
   const init: RequestInit = { method, headers };
   if (options.body !== undefined) init.body = typeof options.body === 'string' ? options.body : JSON.stringify(options.body);

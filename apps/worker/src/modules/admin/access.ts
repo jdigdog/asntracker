@@ -12,6 +12,11 @@ import { HttpError, type RequestSettings } from './http';
  *   e-mail addresses). Absent or invalid means nobody is admin.
  * - When access.public_read is true, read routes accept requests without a token (as an
  *   anonymous viewer). Admin routes always need a valid token and the admin role.
+ * - Read routes also accept the token from the CF_Authorization cookie when the header is
+ *   absent. When the site is public, the Access application covers only the admin paths, so
+ *   Access adds the header there alone; a signed-in admin's browser still sends the cookie to
+ *   the read routes (/api/me among them), and it is verified exactly like the header. Admin
+ *   routes take the header only, so they always pass Access at the edge.
  *
  * The api and admin modules each keep an identical copy of this file; a test fails when they
  * drift. Contract request: hoist it into contracts (or verify once in the runtime).
@@ -22,6 +27,7 @@ export const ADMIN_EMAILS_KEY = 'access.admin_emails';
 export const PUBLIC_READ_KEY = 'access.public_read';
 
 export const ACCESS_HEADER = 'cf-access-jwt-assertion';
+export const ACCESS_COOKIE = 'CF_Authorization';
 export const ANONYMOUS_USER = 'anonymous';
 
 export interface Identity {
@@ -170,6 +176,21 @@ export function createAccessVerifier(options: VerifierOptions = {}): AccessVerif
   };
 }
 
+/** The value of the CF_Authorization cookie, or null. */
+export function accessCookie(request: Request): string | null {
+  const header = request.headers.get('cookie');
+  if (!header) return null;
+  for (const part of header.split(';')) {
+    const eq = part.indexOf('=');
+    if (eq < 0) continue;
+    if (part.slice(0, eq).trim() === ACCESS_COOKIE) {
+      const v = part.slice(eq + 1).trim();
+      return v === '' ? null : v;
+    }
+  }
+  return null;
+}
+
 /** Admin e-mail addresses from settings, lower-cased. Invalid values mean no admins. */
 export function adminEmails(settings: RequestSettings): Set<string> {
   const v = settings.raw(ADMIN_EMAILS_KEY);
@@ -192,7 +213,7 @@ export async function authorize(
   verifier: AccessVerifier,
   need: Need,
 ): Promise<Identity> {
-  const token = request.headers.get(ACCESS_HEADER);
+  const token = request.headers.get(ACCESS_HEADER) ?? (need === 'read' ? accessCookie(request) : null);
   const open = need === 'read' && publicRead(settings);
   const anonymous: Identity = { user: ANONYMOUS_USER, role: 'viewer', authenticated: false };
   if (!token) {

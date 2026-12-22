@@ -12,6 +12,7 @@ import type {
   IncidentFilter,
   IncidentRepository,
   IncidentSummary,
+  LookupQuotaRepository,
   Inserted,
   Json,
   NarrativeUpdate,
@@ -368,5 +369,32 @@ export class D1SeedRunRepository implements SeedRunRepository {
       .prepare('INSERT INTO seed_runs (campaign_id, applied_at, mode) VALUES (?, ?, ?) ON CONFLICT (campaign_id) DO NOTHING')
       .bind(run.campaignId, run.appliedAt, run.mode)
       .run();
+  }
+}
+
+/* ---------- lookup_quota ---------- */
+
+export class D1LookupQuotaRepository implements LookupQuotaRepository {
+  constructor(private readonly db: SqlDatabase) {}
+
+  async take(key: string, windowStart: string, want: number, cap: number, pruneBefore: string): Promise<number> {
+    const w = Math.max(0, Math.floor(want));
+    const c = Math.max(0, Math.floor(cap));
+    if (w === 0) return 0;
+    // One upsert: SET expressions read the row as it was, so last_grant and spent agree.
+    const [, taken] = await this.db.batch<Row>([
+      this.db.prepare('DELETE FROM lookup_quota WHERE key = ? AND window_start < ?').bind(key, pruneBefore),
+      this.db
+        .prepare(
+          `INSERT INTO lookup_quota (key, window_start, spent, last_grant) VALUES (?, ?, MIN(?, ?), MIN(?, ?))
+           ON CONFLICT (key, window_start) DO UPDATE SET
+             last_grant = MIN(?, MAX(0, ? - spent)),
+             spent = spent + MIN(?, MAX(0, ? - spent))
+           RETURNING last_grant`,
+        )
+        .bind(key, windowStart, w, c, w, c, w, c, w, c),
+    ]);
+    const granted = Number(taken?.results[0]?.last_grant ?? 0);
+    return Number.isFinite(granted) ? granted : 0;
   }
 }

@@ -224,6 +224,20 @@ export interface SeedRunRepository {
   record(run: SeedRun): Promise<void>;
 }
 
+/**
+ * Shared, fixed-window counters for calls to rate-limited outside APIs, held in D1 so every
+ * isolate sees the same count (contracts 1.7.0). A window is named by its start time; the
+ * caller aligns it (for example to 5-minute boundaries).
+ */
+export interface LookupQuotaRepository {
+  /**
+   * Atomically takes up to `want` units from the window `windowStart` of `key`, never past
+   * `cap` in that window, and returns how many were granted (0 when the window is spent).
+   * Rows of `key` for windows that started before `pruneBefore` may be deleted.
+   */
+  take(key: string, windowStart: string, want: number, cap: number, pruneBefore: string): Promise<number>;
+}
+
 export interface AuditFilter {
   user?: string;
   resource?: string;
@@ -272,4 +286,5 @@ export interface Repositories {
   auditLog: AuditLogRepository;
   seedRuns: SeedRunRepository;
   resources: ResourceStore;
+  lookupQuotas: LookupQuotaRepository;
 }

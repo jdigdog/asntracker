@@ -21,6 +21,19 @@ export function parseHash(hash: string): Route {
   return { path, segments, query };
 }
 
+/** The sign-in entry: a real path that the Access application covers when the site is public. */
+export const SIGN_IN_PATH = '/admin';
+
+/**
+ * After signing in at /admin, the Worker serves the app at that path. Returns the URL that
+ * shows the admin view at the site root instead, or null when no move is needed.
+ */
+export function signInLanding(pathname: string, hash: string): string | null {
+  if (pathname !== SIGN_IN_PATH && !pathname.startsWith(`${SIGN_IN_PATH}/`)) return null;
+  const route = hash.replace(/^#/, '');
+  return `/#${route.startsWith('/') && route !== '/' ? route : '/admin'}`;
+}
+
 export type Query = Record<string, string | number | null | undefined>;
 
 export function href(path: string, query: Query = {}): string {

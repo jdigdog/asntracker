@@ -9,7 +9,7 @@ import { applyTheme, preferredTheme, storeTheme } from '../theme/apply';
 import { THEMES, type ThemeName } from '../theme/tokens';
 import { AppContext, useApp, type AppState } from './context';
 import { createMeshCache } from './meshCache';
-import { href, navigate, useRoute, type Query } from './router';
+import { SIGN_IN_PATH, href, navigate, useRoute, type Query } from './router';
 import { slots } from './slots';
 import { TimeRangeControl } from './TimeRangeControl';
 import { loadAdmin, loadDrill, loadIncident, loadIncidents, loadMesh, loadReport, loadTimeline } from './views';
@@ -170,9 +170,15 @@ export function App() {
           <button type="button" class="button button-quiet" aria-pressed={themeName === 'dark'} onClick={() => setTheme(themeName === 'dark' ? 'light' : 'dark')}>
             <span aria-hidden="true">{themeName === 'dark' ? '\u263e' : '\u2600'}</span> Dark theme
           </button>
-          <span class="shell-user" title={`Signed in as ${boot.data.me.user}`}>
-            {boot.data.me.user} <span class="role-tag">{boot.data.me.role}</span>
-          </span>
+          {boot.data.me.user === 'anonymous' ? (
+            <a class="button button-quiet" href={SIGN_IN_PATH}>
+              Sign in
+            </a>
+          ) : (
+            <span class="shell-user" title={`Signed in as ${boot.data.me.user}`}>
+              {boot.data.me.user} <span class="role-tag">{boot.data.me.role}</span>
+            </span>
+          )}
         </div>
       </header>
       {section !== 'admin' && <TimeRangeControl />}
