@@ -5,9 +5,10 @@ import { StateBadge } from '../../components/StateBadge';
 import { ViewState } from '../../components/ViewState';
 import { useAsync } from '../../lib/useAsync';
 import { fmtAgo, fmtMs, fmtPct, fmtTime, ms } from '../../lib/time';
-import { InfoTip } from '../../components/InfoTip';
+import { placeCard, useDismiss, type CardPlacement } from '../../lib/floating';
 import { CELL_STATES, STATE_META, type CellState } from '../../theme/tokens';
 import { Scrubber } from './Scrubber';
+import { regionLabel } from '../../lib/regions';
 
 export function sourceName(s: Source): string {
   return [s.metro, s.networkName].filter(Boolean).join(' \u00b7 ');
@@ -118,13 +119,10 @@ function MeshGrid({ data }: { data: api.MeshResponse }) {
   const cells = useMemo(() => new Map(data.cells.map((c) => [`${c.sourceId}|${c.targetId}`, c])), [data.cells]);
   const grid = useRef<HTMLTableElement>(null);
   // One hover card for the whole grid, fixed to the viewport so the scroll container never clips it.
-  const [card, setCard] = useState<{ ri: number; ci: number; x: number; y: number; above: boolean } | null>(null);
-  const show = (ri: number, ci: number, el: HTMLElement) => {
-    const r = el.getBoundingClientRect();
-    const above = r.bottom + 240 > window.innerHeight && r.top > 240;
-    setCard({ ri, ci, x: r.left + r.width / 2, y: above ? r.top - 6 : r.bottom + 6, above });
-  };
+  const [card, setCard] = useState<{ ri: number; ci: number; place: CardPlacement } | null>(null);
+  const show = (ri: number, ci: number, el: HTMLElement) => setCard({ ri, ci, place: placeCard(el.getBoundingClientRect(), { height: 240 }) });
   const hide = () => setCard(null);
+  useDismiss(!!card, hide);
   const cardSource = card ? data.sources[card.ri] : undefined;
   const cardTarget = card ? targets[card.ci] : undefined;
 
@@ -169,23 +167,16 @@ function MeshGrid({ data }: { data: api.MeshResponse }) {
               return (
                 <th scope="col" key={t.id} class="mesh-col">
                   <span class="mesh-col-region">
-                    {r?.name ?? t.regionId}
-                    {r ? ` \u00b7 AS${r.asn}` : ''}
+                    {r ? `${regionLabel(r)} \u00b7 AS${r.asn}` : t.regionId}
                   </span>
                   <span class="mesh-col-host" title={t.host}>
                     {t.label ?? t.host}
                   </span>
                   {regionInWindow(r, data.at) && (
-                    <span class="tag tag-window">
-                      in window
-                      <InfoTip term="window" label="in window" />
-                    </span>
+<span class="tag tag-window">in window</span>
                   )}
                   {t.state === 'learning' && (
-                    <span class="tag tag-learning">
-                      learning
-                      <InfoTip term="learning" label="learning" />
-                    </span>
+<span class="tag tag-learning">learning</span>
                   )}
                 </th>
               );
@@ -246,7 +237,7 @@ function MeshGrid({ data }: { data: api.MeshResponse }) {
           region={regions.get(cardTarget.regionId)}
           cell={cells.get(`${cardSource.id}|${cardTarget.id}`)}
           at={data.at}
-          style={{ left: `${card.x}px`, top: `${card.y}px`, transform: card.above ? 'translate(-50%, -100%)' : 'translateX(-50%)' }}
+          style={card.place}
         />
       )}
     </div>
@@ -287,7 +278,7 @@ function CellCard({
         <dt>Target</dt>
         <dd>
           {target.host}
-          {region ? `, ${region.name} (${region.awsRegion})` : ''}
+          {region ? `, ${regionLabel(region)}` : ''}
         </dd>
         {source.asn !== null && (
           <>

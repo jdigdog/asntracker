@@ -2,6 +2,7 @@ import type { api } from '@routemon/contracts';
 import { asLabel } from '../../lib/paths';
 import { byTime, fmtMs, fmtPct, fmtTick, fmtTime } from '../../lib/time';
 import type { Theme } from '../../theme/tokens';
+import { esc } from '../../lib/html';
 import { EVENT_LABEL, EVENT_MARK, type TimelineModel } from './model';
 
 /** Layout constants (px). */
@@ -260,7 +261,6 @@ export function timelineOption(data: api.TimelineResponse, model: TimelineModel,
   };
 }
 
-const esc = (v: unknown) => String(v).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 
 interface TooltipParam {
   seriesId?: string;

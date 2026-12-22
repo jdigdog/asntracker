@@ -1,5 +1,5 @@
 import type { EventType, Incident } from '@routemon/contracts';
-import { fmtDuration, fmtTime } from '../../lib/time';
+import { fmtDuration } from '../../lib/time';
 import { EVENT_LABEL } from '../timeline/model';
 
 /** Most user-visible first: what a reader most needs to hear about an incident. */
@@ -16,7 +16,7 @@ const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
  */
 export function incidentHeadline(i: Incident): string {
   const s = i.summary;
-  if (!s) return `In progress since ${fmtTime(i.openedAt)}`;
+  if (!s) return 'In progress';
   const types = PRIORITY.filter((t) => (s.eventCounts[t] ?? 0) > 0);
   const top = types[0];
   if (!top) return `No events, ${fmtDuration(s.durationMinutes)}`;

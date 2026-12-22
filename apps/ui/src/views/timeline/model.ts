@@ -115,23 +115,36 @@ export function buildModel(
 
 /** Fewest alternating segments that count as load balancing rather than real path changes. */
 export const MIN_ALTERNATING_SEGMENTS = 4;
+/**
+ * Longest segment (in samples) that can be part of a load-balanced run. A path held for longer
+ * is a real route, so a long stretch on A, a brief flicker, then a long stretch on B (the
+ * migration flip itself) is never folded away. A display rule, not a detector threshold.
+ */
+export const MAX_ALTERNATING_SAMPLES = 2;
 
 /**
- * Collapses runs where a lane flips between the same two paths segment after segment (A B A B…)
- * into one "load-balanced" segment. Per-sample flapping between two equal-cost paths is ECMP,
- * and drawn as dozens of stripes it hides the changes that matter.
+ * Collapses runs where a lane flips between the same two paths sample by sample (A B A B…, each
+ * segment short) into one "load-balanced" segment. Per-sample flapping between two equal-cost
+ * paths is ECMP, and drawn as dozens of stripes it hides the changes that matter.
  */
 export function mergeAlternating(segments: PathSegment[]): PathSegment[] {
+  const short = (s: PathSegment) => s.samples <= MAX_ALTERNATING_SAMPLES;
   const out: PathSegment[] = [];
   let i = 0;
   while (i < segments.length) {
-    let j = i + 1;
-    if (i + 1 < segments.length && segments[i + 1]!.asHash !== segments[i]!.asHash) {
-      while (j + 1 < segments.length && segments[j + 1]!.asHash === segments[j - 1]!.asHash) j++;
-      j++;
+    let j = i;
+    if (short(segments[i]!)) {
+      j = i + 1;
+      while (
+        j < segments.length &&
+        short(segments[j]!) &&
+        segments[j]!.asHash !== segments[j - 1]!.asHash &&
+        (j - i < 2 || segments[j]!.asHash === segments[j - 2]!.asHash)
+      )
+        j++;
     }
-    const run = segments.slice(i, j);
-    if (run.length >= MIN_ALTERNATING_SEGMENTS) {
+    if (j - i >= MIN_ALTERNATING_SEGMENTS) {
+      const run = segments.slice(i, j);
       const [a, b] = [run[0]!, run[1]!];
       out.push({
         asHash: a.asHash,

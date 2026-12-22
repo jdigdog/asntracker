@@ -838,11 +838,8 @@ details > summary {
 }
 .infotip-body,
 .cell-card {
-  position: absolute;
+  position: fixed;
   z-index: 20;
-  left: 50%;
-  top: calc(100% + 6px);
-  transform: translateX(-50%);
   width: max-content;
   max-width: 20rem;
   padding: 0.5rem 0.65rem;
@@ -858,16 +855,16 @@ details > summary {
   white-space: normal;
   /* display, not visibility: a hidden tip near the right edge must not widen the page. */
   display: none;
-  pointer-events: none;
 }
-.infotip:hover .infotip-body,
-.infotip-button:focus-visible + .infotip-body {
+.infotip-open {
   display: block;
+}
+.cell-card {
+  pointer-events: none;
 }
 
 /* ---------- mesh hover card ---------- */
 .cell-card {
-  position: fixed;
   min-width: 16rem;
 }
 .cell-card-open {

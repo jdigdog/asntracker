@@ -68,6 +68,9 @@ export function pathLabels(hashes: Iterable<string | null>): Map<string, { label
   return out;
 }
 
+/** One stable palette slot per ASN, so a network has the same colour in every chart. */
+export const asnPaletteIndex = (asn: number, size: number) => asn % size;
+
 export const asLabel = (asn: number | null | undefined) => (asn === null || asn === undefined ? 'Unknown AS' : `AS${asn}`);
 
 /**
