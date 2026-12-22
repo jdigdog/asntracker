@@ -74,6 +74,12 @@ Check the probe budget can carry 2-minute rounds for that region on top of the h
 `budget.globalping.hourly_cap` (seed: 3000). Rounds per hour in the window are
 `targets x sources x 30`.
 
+Also confirm whether staging and production share the probe account or the routing-data API
+token. If they do, the rehearsal draws on the same quota as production's baseline accrual: 2-minute
+MTR rounds and 1-minute BGP polls for the rehearsal region for about 4 hours (window plus margins
+and settle start), plus hop-enrichment lookups. Check the remaining quota first, and keep the
+rehearsal to one region.
+
 ## 2. Shift the window
 
 Regions are not yet editable in the admin portal (the regions admin module is V2), so update the
@@ -179,6 +185,17 @@ Restoring also ends settle mode for the region at once (settle is computed from 
 Rehearsal events and incidents stay in staging; they are staging data only. Path-shift event ids
 are keyed by target epoch and path, so a path first seen during the rehearsal is not raised again
 on staging in the real window for that epoch; this does not affect production.
+
+Baseline recomputes after the unfreeze read every sample before the next watch start, including
+the rehearsal's window and settle samples. With the 14-day lookback
+(`detect.baseline.lookback_days`), a rehearsal run on 4 January or earlier has dropped out of the
+lookback before a 24 January watch start, so the real window's baseline is clean. Run it later
+than that only for a region whose real window is at least 14 days after the rehearsal.
+
+**Rescheduling a production window after its watch start** has the same two problems (frozen
+baselines stay frozen, and window-mode samples flow into later recomputes). Until the detector
+handles it, do not move a production window once watch start has passed. If you must, treat it as
+a new epoch for the region's targets and check with the Lead first.
 
 ## 5. Pass / fail
 
