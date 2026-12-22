@@ -24,7 +24,14 @@ export function createSettingsReader(repo: SettingsRepository): SettingsReader {
     async get<K extends SettingKey>(key: K): Promise<Settings[K]> {
       if (cached) return (await cached)[key];
       const row = await repo.get(key);
-      if (!row) throw new Error(`setting ${key} is not set`);
+      if (!row) {
+        // Keys with a schema default parse from undefined; required keys throw.
+        try {
+          return parseSetting(key, undefined);
+        } catch {
+          throw new Error(`setting ${key} is not set`);
+        }
+      }
       return parseSetting(key, row.value);
     },
   };

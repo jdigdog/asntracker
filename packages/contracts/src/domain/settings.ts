@@ -36,6 +36,17 @@ export const SettingsSchema = z
     'api.max_page_size': positiveInt,
     'collect.fetch_delay_seconds': positiveInt,
     'collect.max_fetch_attempts': positiveInt,
+    // Keys added in 1.3.0 carry a default, so a deployment whose D1 predates them still parses.
+    /** Lower-cased emails that hold the admin role. The first admin is set in D1 or the seed. */
+    'access.admin_emails': z.array(z.email()).default([]),
+    /** When true, read routes accept requests without an Access token. */
+    'access.public_read': z.boolean().default(false),
+    /** DNS-over-HTTPS endpoint for resolving target hostnames in admin; null allows IP literals only. */
+    'admin.resolver.doh_url': z.url({ protocol: /^https$/ }).nullable().default(null),
+    /** Ignore samples before this time when building loss baselines; null uses all history. */
+    'detect.loss.baseline_since': IsoTimestamp.nullable().default(null),
+    /** How far back baselines read samples. */
+    'detect.baseline.lookback_days': positiveInt.default(14),
   })
   .meta({ id: 'Settings' });
 export type Settings = z.infer<typeof SettingsSchema>;
@@ -44,7 +55,7 @@ export const SETTING_KEYS = Object.keys(SettingsSchema.shape) as SettingKey[];
 
 export const isSettingKey = (key: string): key is SettingKey => key in SettingsSchema.shape;
 
-/** Validate one value for a known key. Throws on an invalid value. */
+/** Validate one value for a known key. Throws on an invalid value. Undefined gives the key's default, if it has one. */
 export function parseSetting<K extends SettingKey>(key: K, value: unknown): Settings[K] {
   return SettingsSchema.shape[key].parse(value) as Settings[K];
 }

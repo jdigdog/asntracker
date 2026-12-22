@@ -218,6 +218,20 @@ describe('detection repositories', () => {
     expect((await repos.auditLog.list({ user: 'other@example.net' })).items).toHaveLength(1);
     expect(all.items[1]!.before).toEqual({ port: 3478 });
   });
+
+  it('filters the audit log by action', async () => {
+    await repos.auditLog.append({ ...examples.exampleAudit, at: '2027-01-01T00:00:00Z', action: 'update' });
+    await repos.auditLog.append({ ...examples.exampleAudit, at: '2027-01-02T00:00:00Z', action: 'delete' });
+    const got = await repos.auditLog.list({ action: 'delete' });
+    expect(got.items.map((a) => a.at)).toEqual(['2027-01-02T00:00:00Z']);
+  });
+
+  it('gives a defaulted key its default when the row is missing', async () => {
+    const empty = createSettingsReader(createRepositories(createTestDb()).settings);
+    expect(await empty.get('detect.baseline.lookback_days')).toBe(14);
+    expect(await empty.get('admin.resolver.doh_url')).toBeNull();
+    await expect(empty.get('detect.incident.group_minutes')).rejects.toThrow(/not set/);
+  });
 });
 
 describe('generic resource store', () => {

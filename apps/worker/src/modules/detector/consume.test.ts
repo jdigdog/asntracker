@@ -1,4 +1,4 @@
-import { asHash, ipHash, makeMessage, type Asn, type Hop, type ModuleContext, type QueueMessage, type Repositories, type SampleInput } from '@routemon/contracts';
+import { asHash, ipHash, makeMessage, parseSetting, type Asn, type Hop, type ModuleContext, type QueueMessage, type Repositories, type SampleInput } from '@routemon/contracts';
 import { loadScenario } from '@routemon/contracts/fixtures';
 import { FakeBus, captureLogger, createTestContext, createTestDb, fixedClock, type TestDatabase } from '@routemon/contracts/testing';
 import { createRepositories, createSettingsReader, loadSeed } from '@routemon/storage';
@@ -279,11 +279,10 @@ describe('LOSS baseline cutoff (coarse first-round readings)', () => {
     expect(w.events().map((e) => e.type)).toEqual(['LOSS']);
   });
 
-  it('ignores an invalid cutoff', async () => {
-    const w = await world();
-    await w.repos.settings.set(LOSS_BASELINE_SINCE_KEY, 'yesterday', 'test', SEED_AT);
-    await learned(w, { lossPct: coarse });
-    expect((await w.repos.baselines.get(w.sources[0]!, TARGET, 0))!.lossPct.p95).toBe(66.7);
+  it('refuses an invalid cutoff at the settings schema', () => {
+    // Since contracts 1.3.0 the key is in SettingsSchema, so an invalid value cannot be written.
+    expect(() => parseSetting(LOSS_BASELINE_SINCE_KEY, 'yesterday')).toThrow();
+    expect(parseSetting(LOSS_BASELINE_SINCE_KEY, null)).toBeNull();
   });
 });
 

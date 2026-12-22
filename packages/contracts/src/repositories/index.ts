@@ -1,6 +1,6 @@
 import type { Asn, Page, PageRequest, TimeRange } from '../common';
 import type { ResourceDefinition } from '../admin/resource';
-import type { AuditEntry, AuditEntryInput } from '../domain/audit';
+import type { AuditAction, AuditEntry, AuditEntryInput } from '../domain/audit';
 import type { Baseline } from '../domain/baseline';
 import type { BgpState, BgpStateInput, BgpUpdate, BgpUpdateInput, CoverageFeed, CoverageGap, WatchedPrefix } from '../domain/bgp';
 import type { Campaign } from '../domain/campaign';
@@ -227,6 +227,7 @@ export interface SeedRunRepository {
 export interface AuditFilter {
   user?: string;
   resource?: string;
+  action?: AuditAction;
   range?: TimeRange;
 }
 

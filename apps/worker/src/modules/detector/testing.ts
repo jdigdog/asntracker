@@ -30,6 +30,11 @@ export const TEST_SETTINGS: Settings = {
   'api.max_page_size': 500,
   'collect.fetch_delay_seconds': 60,
   'collect.max_fetch_attempts': 10,
+  'access.admin_emails': [],
+  'access.public_read': false,
+  'admin.resolver.doh_url': null,
+  'detect.loss.baseline_since': null,
+  'detect.baseline.lookback_days': 14,
 };
 
 export const SOURCE = 'test:src:metro-a';

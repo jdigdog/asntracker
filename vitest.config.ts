@@ -7,6 +7,7 @@ export default defineConfig({
       'packages/storage',
       'packages/providers',
       'apps/worker',
+      'apps/ui',
       {
         test: {
           name: 'guardrails',
