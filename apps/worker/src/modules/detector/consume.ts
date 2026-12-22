@@ -3,7 +3,7 @@ import { inBaseline } from './baseline';
 import { enrichSamplePath, type HopEnricher } from './enrichment';
 import { pathShiftEventId } from './ids';
 import { recordEvents } from './incidents';
-import { regionsOf, targetOf } from './memo';
+import { mayLog, regionsOf, targetOf } from './memo';
 import { activeRules, evaluate } from './rules/registry';
 import type { SampleRuleInput } from './rules/types';
 import { ms } from './time';
@@ -14,6 +14,9 @@ import { ms } from './time';
  * consume.test.ts and scenario.test.ts.
  */
 
+/** Rules that compare hop ASNs with the baseline or the previous path. */
+const PATH_SHAPE_RULES = new Set<Detector['type']>(['AS_PATH_SHIFT', 'IP_PATH_SHIFT']);
+
 const has = (rules: readonly Detector[], type: Detector['type']) => rules.some((r) => r.type === type);
 
 /** True when an onset event for this hash was raised for an earlier sample. */
@@ -22,7 +25,10 @@ async function raisedBefore(ctx: ModuleContext, id: string, measuredAt: string):
   return e !== null && ms(e.occurredAt) < ms(measuredAt);
 }
 
-export async function handleSampleIngested(message: SampleIngested, ctx: ModuleContext, enricher: HopEnricher | null): Promise<void> {
+/** Log lines per batch for samples whose enrichment was skipped. */
+const SKIPPED_LOG_LINES = 5;
+
+export async function handleSampleIngested(message: SampleIngested, ctx: ModuleContext, getEnricher: () => Promise<HopEnricher | null>): Promise<void> {
   const sample = await ctx.repos.samples.get(message.sampleId);
   if (!sample) {
     ctx.log.warn('detector: sample not found', { id: message.id, sampleId: message.sampleId });
@@ -35,7 +41,9 @@ export async function handleSampleIngested(message: SampleIngested, ctx: ModuleC
   }
   // Learning and retired targets raise nothing; probe failures are never loss.
   const evaluable = target.state === 'active' && sample.status === 'ok';
-  if (!evaluable && (!enricher || sample.pathId === null)) return;
+  if (!evaluable && sample.pathId === null) return;
+  const enricher = sample.pathId === null ? null : await getEnricher();
+  if (!evaluable && !enricher) return;
 
   const previous = evaluable ? await ctx.repos.samples.previousForPair(sample.sourceId, sample.targetId, sample.measuredAt) : null;
   const pathIds = [sample.pathId, previous?.pathId ?? null].filter((x): x is number => x !== null);
@@ -45,16 +53,29 @@ export async function handleSampleIngested(message: SampleIngested, ctx: ModuleC
 
   // Enrichment runs for every stored path, learning targets included, so baselines see
   // enriched paths from the start.
+  //
+  // When an origin lookup fails (rate limit, open breaker, budget spent) the sample keeps its
+  // probe path and the path-shape rules skip it: its ASNs come from the probe, the baseline's
+  // from the lookup, so comparing them would raise a false shift. The message is not retried:
+  // a breaker can stay open for minutes and a retry storm would only push loss, latency and
+  // reachability detection late or into the dead-letter queue.
+  let enrichmentSkipped = false;
   if (path && enricher) {
     const res = await enrichSamplePath(ctx.repos, enricher, sample, path, ctx.clock.now().toISOString());
     path = res.path;
     if (res.repointed) sample.pathId = path.id;
+    if (res.skipped) {
+      enrichmentSkipped = true;
+      if (mayLog(ctx, 'enrich.skipped', SKIPPED_LOG_LINES)) {
+        ctx.log.warn('detector: enrichment skipped, path-shape rules not run for this sample', { id: message.id, sampleId: sample.id, error: res.skipped.message, retryAt: res.skipped.retryAt });
+      }
+    }
   }
 
   if (!evaluable) return;
 
   const settings = await ctx.settings.all();
-  const rules = activeRules(settings).filter((r) => r.accepts.includes('sample'));
+  const rules = activeRules(settings).filter((r) => r.accepts.includes('sample') && !(enrichmentSkipped && PATH_SHAPE_RULES.has(r.type)));
   if (rules.length === 0) return;
 
   const baseline = await ctx.repos.baselines.get(sample.sourceId, sample.targetId, target.baselineEpoch);

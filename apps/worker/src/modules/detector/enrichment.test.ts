@@ -1,4 +1,4 @@
-import { asHash, ipHash, type Asn, type OriginLookup, type Path } from '@routemon/contracts';
+import { LookupFailedError, asHash, ipHash, type Asn, type AsnNameLookup, type OriginLookup, type Path } from '@routemon/contracts';
 import { PROBE_FIXTURES, loadFixture } from '@routemon/contracts/fixtures';
 import { createTestDb } from '@routemon/contracts/testing';
 import { createRepositories } from '@routemon/storage';
@@ -38,10 +38,70 @@ describe('hop enrichment', () => {
     expect(after[1]).toMatchObject({ answered: false, asn: null, asnName: null, lossPct: null });
   });
 
-  it('keeps the probe ASN when the lookup has no answer or fails', async () => {
-    const failing: OriginLookup = { originAt: async () => Promise.reject(new Error('down')) };
-    const out = await createHopEnricher(failing, null).enrich(hops([['198.51.100.7', 64499]]), FLIP);
+  it('keeps the probe ASN when the lookup has no covering route', async () => {
+    const none: OriginLookup = { originAt: async () => null };
+    const out = await createHopEnricher(none, null).enrich(hops([['198.51.100.7', 64499]]), FLIP);
     expect(out[0]!.asn).toBe(64499);
+  });
+
+  it('fails the whole path when the origin lookup fails for one hop, instead of mixing probe and lookup ASNs', async () => {
+    const origins = new FakeOrigins();
+    const flaky: OriginLookup = {
+      originAt: async (a, t) => (a === '203.0.113.1' ? Promise.reject(new LookupFailedError('rate limited', '2027-01-09T17:10:00Z')) : origins.originAt(a, t)),
+    };
+    await expect(createHopEnricher(flaky, names).enrich(hops(spec.map((s) => [...s])), FLIP)).rejects.toBeInstanceOf(LookupFailedError);
+  });
+
+  it('drops only the name when the name lookup fails', async () => {
+    const failingNames: AsnNameLookup = { name: async (asn) => (asn === 64500 ? Promise.reject(new LookupFailedError('budget spent')) : `Example ${asn}`) };
+    const out = await createHopEnricher(new FakeOrigins(), failingNames).enrich(hops(spec.map((s) => [...s])), '2027-01-09T17:04:00Z');
+    expect(out.map((h) => h.asn)).toEqual([64502, null, null, 64500]);
+    expect(out[3]!.asnName).toBeNull();
+    expect(out[0]!.asnName).toBe('Example 64502');
+  });
+
+  it('does not cache failed lookups: the next path asks again', async () => {
+    let fail = true;
+    let calls = 0;
+    let nameCalls = 0;
+    const origins: OriginLookup = {
+      originAt: async () => {
+        calls += 1;
+        if (fail) throw new LookupFailedError('breaker open');
+        return 64500;
+      },
+    };
+    const flakyNames: AsnNameLookup = {
+      name: async () => {
+        nameCalls += 1;
+        if (nameCalls === 1) throw new LookupFailedError('rate limited');
+        return 'Example Region Net';
+      },
+    };
+    const enricher = createHopEnricher(origins, flakyNames);
+    const h = hops([[TARGET_ADDRESS, 64496]]);
+    await expect(enricher.enrich(h, FLIP)).rejects.toThrow('breaker open');
+    fail = false;
+    const first = await enricher.enrich(h, FLIP);
+    expect(first[0]).toMatchObject({ asn: 64500, asnName: null });
+    const second = await enricher.enrich(h, FLIP);
+    expect(second[0]).toMatchObject({ asn: 64500, asnName: 'Example Region Net' });
+    expect(calls).toBe(2);
+    expect(nameCalls).toBe(2);
+  });
+
+  it('propagates errors that are not lookup failures (the queue retries)', async () => {
+    const broken: OriginLookup = { originAt: async () => Promise.reject(new Error('D1 unavailable')) };
+    await expect(createHopEnricher(broken, null).enrich(hops([[TARGET_ADDRESS, 64496]]), FLIP)).rejects.toThrow('D1 unavailable');
+  });
+
+  it('passes its budget to every origin and name lookup', async () => {
+    const budget = { remaining: 10 };
+    const seen: unknown[] = [];
+    const origins: OriginLookup = { originAt: async (_a, _t, o) => (seen.push(o?.budget), 64500) };
+    const n: AsnNameLookup = { name: async (_asn, o) => (seen.push(o?.budget), 'x') };
+    await createHopEnricher(origins, n, { budget }).enrich(hops([[TARGET_ADDRESS, 64496]]), FLIP);
+    expect(seen).toEqual([budget, budget]);
   });
 
   it('caches lookups per address and time, and names per ASN', async () => {
@@ -108,6 +168,20 @@ describe('enrichSamplePath', () => {
     const stored = (await repos.paths.get(path.id))!;
     expect(stored.enrichedAt).toBe('2027-01-09T17:01:00Z');
     expect(stored.hops[3]!.asnName).toBe('Example 64496');
+  });
+
+  it('leaves the path and the sample alone when an origin lookup fails', async () => {
+    const { repos, path } = await setup();
+    const writes: string[] = [];
+    const paths = { ...repos.paths, setEnrichment: async () => void writes.push('setEnrichment'), insertIfAbsent: async () => (writes.push('insert'), { id: 0, created: false }) };
+    const samples = { ...repos.samples, setPath: async () => void writes.push('setPath') };
+    const failing: OriginLookup = { originAt: async () => Promise.reject(new LookupFailedError('breaker open', '2027-01-09T17:10:00Z')) };
+    const res = await enrichSamplePath({ paths, samples }, createHopEnricher(failing, names), { id: 7, measuredAt: FLIP }, path, FLIP);
+    expect(res.path).toBe(path);
+    expect(res.repointed).toBe(false);
+    expect(res.skipped).toBeInstanceOf(LookupFailedError);
+    expect(res.skipped!.retryAt).toBe('2027-01-09T17:10:00Z');
+    expect(writes).toEqual([]);
   });
 
   it('inserts a new path row and re-points the sample when the origin moved', async () => {

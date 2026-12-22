@@ -3,6 +3,7 @@ import { BaselineJobs } from './baseline-jobs';
 import { handleBgpIngested, handleSampleIngested } from './consume';
 import type { HopEnricher } from './enrichment';
 import { closeQuietIncidents } from './incidents';
+import { runtimeEnricher } from './runtime';
 
 /**
  * The detector module: hop enrichment, path hashing, baselines, the plug-in rules and incident
@@ -12,11 +13,11 @@ import { closeQuietIncidents } from './incidents';
 
 export interface DetectorDeps {
   /**
-   * Hop enrichment for this invocation, or null to keep the ASNs the probe reported. The
-   * runtime has no origin lookup yet (see the contract request), so the registered module
-   * runs without one.
+   * Hop enrichment for a batch and campaign, or null to keep the ASNs the probe reported.
+   * Called lazily, only for a sample with a stored path. The registered module uses
+   * runtimeEnricher, which is null when the runtime has no origin lookup.
    */
-  enricher?: (ctx: ModuleContext) => HopEnricher | null;
+  enricher?: (ctx: ModuleContext, campaignId: string) => HopEnricher | null | Promise<HopEnricher | null>;
 }
 
 export async function onCron(ctx: ModuleContext, at: Date): Promise<void> {
@@ -36,10 +37,13 @@ export function createDetectorModule(deps: DetectorDeps = {}): WorkerModule {
     name: 'detector',
     onCron,
     handlers: {
-      'sample.ingested': (message, ctx) => handleSampleIngested(message, ctx, deps.enricher?.(ctx) ?? null),
+      'sample.ingested': (message, ctx) =>
+        handleSampleIngested(message, ctx, async () => (deps.enricher ? await deps.enricher(ctx, message.campaignId) : null)),
       'bgp.ingested': (message, ctx) => handleBgpIngested(message, ctx),
     },
   };
 }
 
-export const module: WorkerModule = createDetectorModule();
+export { runtimeEnricher };
+
+export const module: WorkerModule = createDetectorModule({ enricher: runtimeEnricher });

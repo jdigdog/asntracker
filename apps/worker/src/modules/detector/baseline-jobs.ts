@@ -2,7 +2,7 @@ import { IsoTimestamp, type ModuleContext, type Region, type Settings, type Sour
 import { computeBaseline } from './baseline';
 import { stableHash32 } from './ids';
 import { allPages } from './incidents';
-import { DISTANT_PAST, MINUTE_MS, lowerBound, ms, upperBound } from './time';
+import { MINUTE_MS, lowerBound, ms, upperBound } from './time';
 
 /**
  * Baseline upkeep, run from the cron hook. Nothing here scans history per message: each pair is
@@ -30,6 +30,7 @@ type JobSettings = Pick<
   | 'cadence.baseline.mtr_minutes'
   | 'cadence.window.margin_minutes'
   | 'cadence.settle.hours'
+  | 'detect.baseline.lookback_days'
 >;
 
 const DAY_MINUTES = 24 * 60;
@@ -99,9 +100,12 @@ export class BaselineJobs {
     const until = Math.min(at.getTime(), watchStart(region, this.settings) - 1);
     const since = await this.epochStart(target);
     if (since !== null && ms(since) > until) return false;
-    const range = { from: since === null ? DISTANT_PAST : lowerBound(ms(since)), to: upperBound(until) };
+    // Reads are bounded by detect.baseline.lookback_days before the cut-off, and by the epoch start.
+    const lookbackFrom = until - this.settings['detect.baseline.lookback_days'] * DAY_MINUTES * MINUTE_MS;
+    const from = since === null ? lookbackFrom : Math.max(ms(since), lookbackFrom);
+    const range = { from: lowerBound(from), to: upperBound(until) };
     const samples = (await allPages((p) => repos.samples.listForPair(sourceId, target.id, range, p))).filter(
-      (s) => ms(s.measuredAt) <= until && (since === null || ms(s.measuredAt) >= ms(since)),
+      (s) => ms(s.measuredAt) <= until && ms(s.measuredAt) >= from,
     );
     if (!samples.some((s) => s.status === 'ok')) return false;
     const pathIds = [...new Set(samples.flatMap((s) => (s.pathId === null ? [] : [s.pathId])))];
