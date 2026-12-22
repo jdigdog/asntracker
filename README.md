@@ -51,6 +51,22 @@ D1 migrations and the fill-only seed, and deploys.
   on a campaign's first run (it writes a `seed_runs` marker), so targets deleted in the
   admin portal stay deleted. Missing settings keys are filled on every deploy.
 
+### First admin and the DoH resolver
+
+The deploy seeds `access.admin_emails` as `[]` and `admin.resolver.doh_url` as `null`, and the
+seed never overwrites a stored value, so set them with an upsert. Values are JSON. For staging:
+
+```sh
+npx wrangler d1 execute routemon-staging --env staging --remote --command \
+  "INSERT INTO settings (key, value, updated_at, updated_by) VALUES ('access.admin_emails', '[\"you@example.com\"]', strftime('%Y-%m-%dT%H:%M:%SZ','now'), 'bootstrap') ON CONFLICT (key) DO UPDATE SET value=excluded.value, updated_at=excluded.updated_at, updated_by=excluded.updated_by"
+npx wrangler d1 execute routemon-staging --env staging --remote --command \
+  "INSERT INTO settings (key, value, updated_at, updated_by) VALUES ('admin.resolver.doh_url', '\"https://<doh-endpoint>/dns-query\"', strftime('%Y-%m-%dT%H:%M:%SZ','now'), 'bootstrap') ON CONFLICT (key) DO UPDATE SET value=excluded.value, updated_at=excluded.updated_at, updated_by=excluded.updated_by"
+```
+
+An invalid value in a key that has a default (these two included) is logged and replaced by
+the default, so a typo here locks admins out but does not stop collection. After the first
+admin exists, change settings in the admin portal.
+
 Note on npm: npm 10.9 fails to resolve vitest 4.1's optional peer dependencies when it
 changes the dependency tree (`Cannot read properties of null (reading 'edgesOut')`).
 `npm ci` from the committed lockfile works with npm 10. To add or upgrade a dependency, use

@@ -37,7 +37,7 @@ export const SettingsSchema = z
     'collect.fetch_delay_seconds': positiveInt,
     'collect.max_fetch_attempts': positiveInt,
     // Keys added in 1.3.0 carry a default, so a deployment whose D1 predates them still parses.
-    /** Lower-cased emails that hold the admin role. The first admin is set in D1 or the seed. */
+    /** Emails that hold the admin role (compared case-insensitively). The first admin is set in D1 or the seed. */
     'access.admin_emails': z.array(z.email()).default([]),
     /** When true, read routes accept requests without an Access token. */
     'access.public_read': z.boolean().default(false),

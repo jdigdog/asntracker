@@ -6,7 +6,9 @@ version, and queue message schema changes bump `MESSAGE_VERSION`.
 ## 1.3.0 (Phase 3: settings keys, audit filter)
 
 Additive. Every new settings key has a schema default, so a D1 that predates them still
-parses, and `SettingsReader.get` returns the default when the row is missing.
+parses. The storage settings reader uses a key's default when its row is missing, and also
+when the stored value is invalid (with a warning), so a bad hand-written row in one of these
+keys cannot stop every module. Required keys still throw.
 
 - Settings keys `access.admin_emails` (default `[]`), `access.public_read` (`false`) and
   `admin.resolver.doh_url` (https URL or `null`). (api-admin requests 1, 2 and 12, PR 7.)
