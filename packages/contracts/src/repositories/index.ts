@@ -226,7 +226,7 @@ export interface SeedRunRepository {
 
 /**
  * Shared, fixed-window counters for calls to rate-limited outside APIs, held in D1 so every
- * isolate sees the same count (contracts 1.7.0). A window is named by its start time; the
+ * isolate sees the same count (contracts 1.8.0). A window is named by its start time; the
  * caller aligns it (for example to 5-minute boundaries).
  */
 export interface LookupQuotaRepository {

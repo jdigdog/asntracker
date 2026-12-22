@@ -1,4 +1,4 @@
--- Migration 0004: shared lookup quota (contracts 1.7.0).
+-- Migration 0004: shared lookup quota (contracts 1.8.0).
 -- Fixed-window counters for calls to rate-limited outside APIs, shared by every isolate.
 -- One row per (key, window). last_grant holds the units granted by the latest take, so one
 -- upsert can both spend and report what it granted.

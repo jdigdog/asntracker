@@ -3,7 +3,7 @@
 Every change to `packages/contracts` is recorded here. Breaking changes bump the major
 version, and queue message schema changes bump `MESSAGE_VERSION`.
 
-## 1.7.0 (public read on production)
+## 1.8.0 (public read on production)
 
 Additive.
 

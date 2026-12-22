@@ -79,7 +79,7 @@ export const SettingsSchema = z
      * enriched paths; below it the baseline stays on probe paths.
      */
     'detect.baseline.min_enriched_samples': positiveInt.default(48),
-    // 1.7.0: public read.
+    // 1.8.0: public read.
     /**
      * ASN name lookups that /api/asns may send to the network per clock-aligned 5 minutes,
      * counted in D1 across every isolate. Cached names cost nothing. Past it, names stay null
