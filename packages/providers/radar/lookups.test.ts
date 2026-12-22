@@ -1,11 +1,10 @@
-import { LookupFailedError, type LookupBudget } from '@routemon/contracts';
+import { LookupFailedError, isGlobalAddress, type LookupBudget } from '@routemon/contracts';
 import { BGP_POLL_FIXTURES, loadFixture } from '@routemon/contracts/fixtures';
 import { beforeEach, describe, expect, it } from 'vitest';
 import {
   RadarProvider,
   TtlCache,
   createRadarLookups,
-  isGlobalAddress,
   isolateLookupState,
   longestMatch,
   newLookupState,
@@ -333,7 +332,7 @@ describe('non-global addresses', () => {
   const skipped = [
     '10.0.0.1', '172.16.5.4', '172.31.255.255', '192.168.1.1', '100.64.0.1', '100.127.255.254', '127.0.0.1',
     '169.254.1.1', '224.0.0.5', '239.255.255.250', '0.0.0.0', '255.255.255.255',
-    '::', '::1', 'fe80::1', 'fc00::1', 'fd12:3456::1', 'ff02::1',
+    '::', '::1', 'fe80::1', 'fc00::1', 'fd12:3456::1', 'ff02::1', '::ffff:10.0.0.1', '::ffff:192.0.2.1', '198.18.0.1', '192.0.0.9',
   ];
   const kept = ['192.0.2.1', '198.51.100.1', '203.0.113.1', '2001:db8::1', '172.32.0.1', '100.128.0.1', '8.8.8.8', '2600::1'];
 

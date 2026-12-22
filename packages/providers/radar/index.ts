@@ -18,7 +18,6 @@ export {
   TtlCache,
   createRadarLookups,
   entityName,
-  isGlobalAddress,
   isolateLookupState,
   longestMatch,
   newLookupState,

@@ -73,3 +73,37 @@ export const isIpAddress = (text: string): boolean => {
 
 /** Prefix length, or -1 when unparseable. */
 export const cidrLength = (text: string): number => parsePrefixText(text)?.len ?? -1;
+
+/**
+ * IANA special-use ranges that never have a covering route on the public internet: unspecified,
+ * private (RFC 1918), CGNAT shared space, IETF protocol assignments, benchmarking, loopback,
+ * link-local, multicast, reserved, and for IPv6 unspecified, loopback, IPv4-mapped, link-local,
+ * unique local and multicast. Protocol constants, not campaign data; the guardrail allows exactly
+ * these literals. The documentation ranges (192.0.2.0/24, 198.51.100.0/24, 203.0.113.0/24,
+ * 2001:db8::/32) are deliberately left out: real traceroutes never show them and fixtures use them.
+ */
+export const SPECIAL_USE_RANGES: readonly string[] = [
+  '0.0.0.0/8',
+  '10.0.0.0/8',
+  '100.64.0.0/10',
+  '127.0.0.0/8',
+  '169.254.0.0/16',
+  '172.16.0.0/12',
+  '192.0.0.0/24',
+  '192.168.0.0/16',
+  '198.18.0.0/15',
+  '224.0.0.0/4',
+  '240.0.0.0/4',
+  '::/128',
+  '::1/128',
+  '::ffff:0:0/96',
+  'fe80::/10',
+  'fc00::/7',
+  'ff00::/8',
+];
+
+/** True when the text is a single IP address (not a prefix) outside every special-use range. */
+export function isGlobalAddress(address: string): boolean {
+  if (address.includes('/') || !parsePrefixText(address)) return false;
+  return !SPECIAL_USE_RANGES.some((range) => cidrWithin(address, range));
+}

@@ -42,6 +42,9 @@ export const GENERIC_LITERALS: { name: string; pattern: RegExp; allow?: RegExp }
   {
     name: 'IPv4 prefix outside documentation ranges',
     pattern: /\b\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}\/\d{1,2}\b/g,
-    allow: /^(192\.0\.2\.|198\.51\.100\.|203\.0\.113\.)/,
+    // Documentation ranges, and exactly the IANA special-use ranges listed in
+    // packages/contracts/src/net.ts (SPECIAL_USE_RANGES): protocol constants, not campaign data.
+    allow:
+      /^(?:192\.0\.2\.|198\.51\.100\.|203\.0\.113\.)|^(?:0\.0\.0\.0\/8|10\.0\.0\.0\/8|100\.64\.0\.0\/10|127\.0\.0\.0\/8|169\.254\.0\.0\/16|172\.16\.0\.0\/12|192\.0\.0\.0\/24|192\.168\.0\.0\/16|198\.18\.0\.0\/15|224\.0\.0\.0\/4|240\.0\.0\.0\/4)$/,
   },
 ];

@@ -2,6 +2,7 @@ import {
   LookupFailedError,
   RateLimitedError,
   cidrWithin,
+  isGlobalAddress,
   parsePrefixText,
   type Asn,
   type AsnNameLookup,
@@ -91,39 +92,6 @@ export class TtlCache<K, V> {
   }
 }
 
-/**
- * IANA special-use ranges never answered from the routing table: unspecified, private (RFC 1918),
- * CGNAT shared space, loopback, link-local, multicast, reserved, unique local. These are protocol
- * constants, not campaign data. They are written as [network, length] pairs rather than CIDR
- * literals because the repo guardrail flags any IPv4 CIDR literal outside documentation ranges;
- * the PR asks for this table to move into contracts (net.ts) so the guardrail need not be bent.
- */
-const NON_GLOBAL: readonly (readonly [string, number])[] = [
-  ['0.0.0.0', 8], // unspecified / "this network"
-  ['10.0.0.0', 8], // RFC 1918
-  ['172.16.0.0', 12], // RFC 1918
-  ['192.168.0.0', 16], // RFC 1918
-  ['100.64.0.0', 10], // CGNAT shared space
-  ['127.0.0.0', 8], // loopback
-  ['169.254.0.0', 16], // link-local
-  ['224.0.0.0', 4], // multicast
-  ['240.0.0.0', 4], // reserved, incl. limited broadcast
-  ['::', 128], // unspecified
-  ['::1', 128], // loopback
-  ['fe80::', 10], // link-local
-  ['fc00::', 7], // unique local
-  ['ff00::', 8], // multicast
-];
-const NON_GLOBAL_CIDRS = NON_GLOBAL.map(([net, len]) => `${net}/${len}`);
-// Documentation ranges (TEST-NET-1/2/3 and the IPv6 documentation /32) are deliberately not
-// listed: they never appear in real traceroutes, and fixtures use them.
-
-/** True when the address is a parseable IP that can have a covering route on the internet. */
-export function isGlobalAddress(address: string): boolean {
-  const p = parsePrefixText(address);
-  if (!p || address.includes('/')) return false;
-  return !NON_GLOBAL_CIDRS.some((range) => cidrWithin(address, range));
-}
 
 /** Canonical cache key for an address, so different spellings of one IPv6 address share an entry. */
 function addressKey(address: string): string | null {
