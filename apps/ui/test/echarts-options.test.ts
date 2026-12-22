@@ -37,6 +37,17 @@ describe('ECharts renders the view options', () => {
       expect(svg).toContain('window');
     });
 
+    it(`timeline leaves the plain mouse wheel to the page (${theme.name})`, async () => {
+      // The chart is taller than the screen: a wheel zoom would trap page scrolling over it.
+      const res = await server.handle({ method: 'GET', url: `/api/regions/${encodeURIComponent(region.id)}/timeline?from=${region.windowStart}&to=${region.windowEnd}` });
+      const tl = res.body as api.TimelineResponse;
+      const model = buildModel(tl, { sources: new Map(), targets: new Map() }, {});
+      const opt = timelineOption(tl, model, theme) as { dataZoom: { type: string; zoomOnMouseWheel?: unknown; moveOnMouseWheel?: unknown }[] };
+      const inside = opt.dataZoom.find((z) => z.type === 'inside')!;
+      expect(inside.zoomOnMouseWheel).toBe('ctrl');
+      expect(inside.moveOnMouseWheel).toBe(false);
+    });
+
     it(`scrubber and sankey (${theme.name})`, async () => {
       expect(render(scrubberOption(theme, new Date(Date.parse(data.now) - 10 * 3_600_000).toISOString(), data.now, data.now, data.regions), 74)).toContain(regionLabel(region));
       const prefix = data.watchedPrefixes[0]!.prefix;

@@ -270,7 +270,10 @@ export function timelineOption(data: api.TimelineResponse, model: TimelineModel,
     axisPointer: { link: [{ xAxisIndex: 'all' }] },
     tooltip: { trigger: 'axis', confine: true, axisPointer: { type: 'line', lineStyle: { color: t.textMuted, type: 'dashed' } }, formatter: tooltipText },
     dataZoom: [
-      { type: 'inside', xAxisIndex: allX, filterMode: 'none' },
+      // The chart is taller than the screen, so a plain wheel must scroll the page: zoom only
+      // with Ctrl held (a trackpad pinch sends Ctrl+wheel). The view also passes the Chart
+      // pageWheel, because ECharts stops plain wheel events over the grids regardless.
+      { type: 'inside', xAxisIndex: allX, filterMode: 'none', zoomOnMouseWheel: 'ctrl', moveOnMouseWheel: false },
       { type: 'slider', xAxisIndex: allX, bottom: 12, height: 22, filterMode: 'none', labelFormatter: (v: number) => fmtTime(new Date(v).toISOString()).slice(5, 16) },
     ],
     series,

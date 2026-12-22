@@ -9,10 +9,17 @@ export interface ChartProps {
   onClick?: (params: Record<string, unknown>) => void;
   /** Called with the visible x range (ms) after a zoom gesture settles. */
   onZoom?: (range: { start: number; end: number }) => void;
+  /**
+   * Leave a plain mouse wheel to the page: only Ctrl+wheel (also what a trackpad pinch sends)
+   * reaches the chart. ECharts stops every wheel event over a grid that has an inside zoom,
+   * even when that zoom only acts with Ctrl held, so a chart taller than the screen would
+   * otherwise trap page scrolling.
+   */
+  pageWheel?: boolean;
 }
 
 /** An ECharts chart. The library is loaded on first use, in its own chunk. */
-export function Chart({ option, height, label, onClick, onZoom }: ChartProps) {
+export function Chart({ option, height, label, onClick, onZoom, pageWheel = false }: ChartProps) {
   const el = useRef<HTMLDivElement>(null);
   const inst = useRef<ChartInstance | null>(null);
   const latest = useRef(option);
@@ -55,6 +62,20 @@ export function Chart({ option, height, label, onClick, onZoom }: ChartProps) {
   useEffect(() => {
     inst.current?.setOption(option, { notMerge: true });
   }, [option]);
+
+  useEffect(() => {
+    const node = el.current;
+    if (!pageWheel || !node) return;
+    // Capture on the chart's own element runs before the chart's handlers on its canvas; stopping
+    // propagation (not the default) keeps the event from them and lets the page scroll.
+    const toPage = (e: Event) => {
+      if (!(e as WheelEvent).ctrlKey) e.stopPropagation();
+    };
+    for (const type of ['wheel', 'mousewheel', 'DOMMouseScroll']) node.addEventListener(type, toPage, { capture: true, passive: true });
+    return () => {
+      for (const type of ['wheel', 'mousewheel', 'DOMMouseScroll']) node.removeEventListener(type, toPage, { capture: true });
+    };
+  }, [pageWheel]);
 
   return <div ref={el} class="chart" role="img" aria-label={label} style={{ height: `${height}px` }} />;
 }
