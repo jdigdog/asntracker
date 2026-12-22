@@ -14,6 +14,15 @@ Additive.
   per clock-aligned 5 minutes across all isolates, so public traffic cannot spend the Radar
   quota that BGP polling and enrichment depend on. (Open follow-up from Phase 3.)
 
+## 1.7.0 (probe credits)
+
+Additive.
+
+- `ProbeLimits.creditsRemaining` (optional, `number | null`): prepaid tests the provider spends
+  once the hourly limit is used up. The collector's budget guard adds them to the provider's
+  hourly allowance, so window cadence is not held to the free hourly limit when credits exist.
+  `budget.globalping.hourly_cap` still bounds spend per hour.
+
 ## 1.6.0 (Phase 3: report drafts, narrator tuning)
 
 Additive except `NarrationRequest.promptVersion`, now `NarrationPromptVersion`.

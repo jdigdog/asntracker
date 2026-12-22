@@ -98,10 +98,13 @@ export function mapLimits(body: GpLimits, nowMs: number): ProbeLimits {
   const limit = Math.max(0, Math.floor(create.limit ?? 0));
   const remaining = Math.max(0, Math.floor(create.remaining ?? 0));
   const reset = create.reset;
+  const credits = body.credits?.remaining;
   return {
     remaining,
     limitPerHour: limit,
     resetAt: typeof reset === 'number' && reset >= 0 ? isoSeconds(nowMs + reset * 1000) : null,
+    // Each test over the hourly limit costs one credit; only authenticated responses carry them.
+    creditsRemaining: typeof credits === 'number' && Number.isFinite(credits) ? Math.max(0, Math.floor(credits)) : null,
   };
 }
 

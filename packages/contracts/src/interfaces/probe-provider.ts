@@ -65,6 +65,12 @@ export const ProbeLimits = z
     remaining: z.number().int().min(0),
     limitPerHour: z.number().int().min(0),
     resetAt: z.iso.datetime().nullable(),
+    /**
+     * Prepaid tests the provider spends once the hourly limit is used up, or null when the
+     * provider has none or does not report them. Not hourly: a pool that runs down. Absent means
+     * null (added in 1.7.0).
+     */
+    creditsRemaining: z.number().int().min(0).nullable().optional(),
   })
   .meta({ id: 'ProbeLimits' });
 export type ProbeLimits = z.infer<typeof ProbeLimits>;
