@@ -17,6 +17,7 @@ export * from './domain/settings';
 
 export * from './hash';
 export * from './schedule';
+export * from './net';
 
 export * from './interfaces/probe-provider';
 export * from './interfaces/bgp-provider';

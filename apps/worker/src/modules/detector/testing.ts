@@ -35,6 +35,9 @@ export const TEST_SETTINGS: Settings = {
   'admin.resolver.doh_url': null,
   'detect.loss.baseline_since': null,
   'detect.baseline.lookback_days': 14,
+  'enrich.own_state_max_age_minutes': 360,
+  'enrich.campaign_range_max_age_minutes': 5,
+  'enrich.lookup.max_per_invocation': 100,
 };
 
 export const SOURCE = 'test:src:metro-a';

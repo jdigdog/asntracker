@@ -1,0 +1,44 @@
+{
+  "synthetic": true,
+  "description": "Longest-prefix match for one address (prefix-to-origin lookup, longest prefix match on). Two prefixes cover the address; the more specific one gives the origin. Used for hop enrichment.",
+  "documentedShape": "https://developers.cloudflare.com/api/resources/radar/subresources/bgp/subresources/routes/methods/pfx2as/",
+  "context": {
+    "address": "198.51.100.77"
+  },
+  "response": {
+    "success": true,
+    "errors": [],
+    "messages": [],
+    "result": {
+      "meta": {
+        "data_time": "2027-01-09T16:00:00Z",
+        "query_time": "2027-01-09T16:00:01Z",
+        "total_peers": 10
+      },
+      "prefix_origins": [
+        {
+          "origin": 64500,
+          "peer_count": 10,
+          "prefix": "198.51.100.0/22",
+          "rpki_validation": "valid"
+        },
+        {
+          "origin": 64511,
+          "peer_count": 3,
+          "prefix": "198.51.100.0/24",
+          "rpki_validation": "unknown"
+        },
+        {
+          "origin": 64510,
+          "peer_count": 9,
+          "prefix": "198.51.100.0/24",
+          "rpki_validation": "valid"
+        }
+      ]
+    }
+  },
+  "expected": {
+    "origin": 64510,
+    "prefix": "198.51.100.0/24"
+  }
+}

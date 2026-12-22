@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { z } from 'zod';
-import { BgpStateInput, BgpUpdateInput, Hop, ProbeInfo, ProbeLimits, ProbeResult } from '../src/index';
+import { Asn, BgpStateInput, BgpUpdateInput, Hop, ProbeInfo, ProbeLimits, ProbeResult } from '../src/index';
 import { BGP_POLL_FIXTURES, BGP_STREAM_FIXTURES, PROBE_FIXTURES, listFixtures, loadFixture } from '../fixtures/index';
 
 /*
@@ -69,6 +69,8 @@ const EXPECTED: Record<string, z.ZodType> = {
   'routes-campaign-origin.json': z.object({ state: BgpStateInput }),
   'routes-both-origins.json': z.object({ state: BgpStateInput }),
   'prefixes-within-range.json': z.object({ prefixes: z.array(z.string()).min(1) }),
+  'origin-longest-match.json': z.object({ origin: Asn.nullable(), prefix: z.string().nullable() }),
+  'asn-entity.json': z.object({ name: z.string().nullable() }),
   'announce.json': z.object({ updates: z.array(BgpUpdateInput).min(1) }),
   'withdraw.json': z.object({ updates: z.array(BgpUpdateInput).min(1) }),
   'window-stream.json': z.object({ updates: z.array(BgpUpdateInput), gaps: z.array(z.object({ startedAt: z.iso.datetime(), reason: z.string() })) }),

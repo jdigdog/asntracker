@@ -1,6 +1,7 @@
 import type { MessageOf, MessageType } from '../messages';
 import type { Repositories, SettingsReader } from '../repositories';
 import type { BgpPollProvider, BgpStreamProvider } from './bgp-provider';
+import type { AsnNameLookup, OriginLookup } from './enrichment';
 import type { MessageBus } from './message-bus';
 import type { Narrator } from './narrator';
 import type { ProbeProvider } from './probe-provider';
@@ -15,6 +16,14 @@ export interface Providers {
   bgpPoll: BgpPollProvider | null;
   bgpStream: BgpStreamProvider | null;
   narrator: Narrator | null;
+  /**
+   * Address-to-origin lookup from a routing table, for hop enrichment. Answers may be cached
+   * for minutes to hours, so callers that need the current origin of a watched prefix should
+   * prefer their own BGP state.
+   */
+  origins: OriginLookup | null;
+  /** ASN holder names, for hop enrichment and display. */
+  asnNames: AsnNameLookup | null;
 }
 
 export interface Clock {

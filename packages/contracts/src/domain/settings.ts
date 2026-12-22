@@ -47,6 +47,13 @@ export const SettingsSchema = z
     'detect.loss.baseline_since': IsoTimestamp.nullable().default(null),
     /** How far back baselines read samples. */
     'detect.baseline.lookback_days': positiveInt.default(14),
+    // 1.4.0: hop enrichment.
+    /** The campaign's own BGP state gives a watched address's origin only if polled this recently. */
+    'enrich.own_state_max_age_minutes': positiveInt.default(360),
+    /** Cached routing-table answers for addresses inside a campaign range are used only this fresh. */
+    'enrich.campaign_range_max_age_minutes': positiveInt.default(5),
+    /** Network lookups (origins and names) one invocation may make; past it, enrichment is skipped. */
+    'enrich.lookup.max_per_invocation': positiveInt.default(100),
   })
   .meta({ id: 'Settings' });
 export type Settings = z.infer<typeof SettingsSchema>;

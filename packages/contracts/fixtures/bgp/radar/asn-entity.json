@@ -1,0 +1,30 @@
+{
+  "synthetic": true,
+  "description": "ASN entity lookup, for the holder name shown beside an ASN.",
+  "documentedShape": "https://developers.cloudflare.com/api/resources/radar/subresources/entities/subresources/asns/methods/get/",
+  "context": {
+    "asn": 64510
+  },
+  "response": {
+    "success": true,
+    "errors": [],
+    "messages": [],
+    "result": {
+      "asn": {
+        "asn": 64510,
+        "name": "EXAMPLE-NET",
+        "aka": "",
+        "orgName": "Example Networks",
+        "country": "ZZ",
+        "countryName": "Test",
+        "website": "",
+        "nameLong": "Example Networks Ltd",
+        "source": "synthetic",
+        "related": []
+      }
+    }
+  },
+  "expected": {
+    "name": "EXAMPLE-NET"
+  }
+}

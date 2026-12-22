@@ -149,7 +149,7 @@ export function captureLogger(): Logger & { entries: CapturedLog[] } {
   return { entries, debug: at('debug'), info: at('info'), warn: at('warn'), error: at('error') };
 }
 
-export const NO_PROVIDERS: Providers = { probe: null, bgpPoll: null, bgpStream: null, narrator: null };
+export const NO_PROVIDERS: Providers = { probe: null, bgpPoll: null, bgpStream: null, narrator: null, origins: null, asnNames: null };
 
 export const TEST_CONFIG: RuntimeConfig = { environment: 'test', accessTeamDomain: 'team.example.net', accessAud: 'test-aud' };
 

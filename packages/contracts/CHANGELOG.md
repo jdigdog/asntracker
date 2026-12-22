@@ -3,6 +3,22 @@
 Every change to `packages/contracts` is recorded here. Breaking changes bump the major
 version, and queue message schema changes bump `MESSAGE_VERSION`.
 
+## 1.4.0 (Phase 3: enrichment lookups)
+
+Source-breaking for code that builds a `Providers` object (only `createProviders` and test
+doubles): it must add the two new members. Additive for modules.
+
+- `Providers.origins` (`OriginLookup | null`) and `Providers.asnNames` (`AsnNameLookup | null`),
+  so the detector can enrich hops in production. (detector request 2, PR 9.)
+- `OriginLookup.originAt` and `AsnNameLookup.name` take options: `maxAgeMs` for cached answers
+  and a per-invocation `LookupBudget`. A lookup that cannot answer throws `LookupFailedError`
+  (with `retryAt` when known); `null` now means only "no covering route" / "no name".
+- Settings keys `enrich.own_state_max_age_minutes` (360), `enrich.campaign_range_max_age_minutes`
+  (5) and `enrich.lookup.max_per_invocation` (100).
+- `net.ts`: `parsePrefixText`, `cidrWithin`, `isIpAddress`, `cidrLength`, shared prefix
+  arithmetic for modules.
+- Synthetic Radar fixtures for the longest-prefix-match lookup and the ASN entity lookup.
+
 ## 1.3.0 (Phase 3: settings keys, audit filter)
 
 Additive. Every new settings key has a schema default, so a D1 that predates them still

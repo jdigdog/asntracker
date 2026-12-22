@@ -15,5 +15,8 @@ export function createProviders(env: Record<string, unknown>): Providers {
     bgpPoll: createBgpPoll(env),
     bgpStream: createBgpStream(env),
     narrator: createNarrator(env),
+    // Enrichment lookups: filled by the routing-table provider once it implements them.
+    origins: null,
+    asnNames: null,
   };
 }
