@@ -3,7 +3,6 @@
  */
 import { MESSAGE_TYPES, type MessageType, type ModuleContext, type QueueMessage, type RawStore, type WorkerModule } from '@routemon/contracts';
 import { createProviders } from '@routemon/providers';
-import { createRepositories, createSettingsReader } from '@routemon/storage';
 import { module as admin } from './modules/admin/index';
 import { module as ai } from './modules/ai/index';
 import { module as api } from './modules/api/index';
@@ -21,6 +20,7 @@ import {
   routeApi,
   runCron,
 } from './runtime';
+import { composeContext } from './runtime-context';
 
 /** Registered modules. Order matters for /api routing: admin before api. */
 export const MODULES: readonly WorkerModule[] = [collector, bgp, detector, admin, api, ai];
@@ -59,13 +59,8 @@ function r2RawStore(bucket: R2Bucket): RawStore {
 }
 
 function buildContext(env: Env, waitUntil: (p: Promise<unknown>) => void): ModuleContext {
-  const repos = createRepositories(env.DB);
-  const log = jsonLogger({ environment: env.ENVIRONMENT });
-  return {
-    repos,
-    settings: createSettingsReader(repos.settings, (key, value, error) =>
-      log.warn('settings: invalid value replaced by default', { key, value, error }),
-    ),
+  return composeContext({
+    db: env.DB,
     providers: createProviders(env as unknown as Record<string, unknown>),
     bus: {
       async send(message, options) {
@@ -82,11 +77,11 @@ function buildContext(env: Env, waitUntil: (p: Promise<unknown>) => void): Modul
     },
     raw: r2RawStore(env.RAW),
     clock: { now: () => new Date() },
-    log,
+    log: jsonLogger({ environment: env.ENVIRONMENT }),
     config: { environment: env.ENVIRONMENT, accessTeamDomain: env.ACCESS_TEAM_DOMAIN, accessAud: env.ACCESS_AUD },
     durables: env.BGP_STREAM ? { streamListener: namespaceClient(env.BGP_STREAM) } : {},
     waitUntil,
-  };
+  });
 }
 
 export default {
