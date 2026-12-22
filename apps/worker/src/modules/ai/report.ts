@@ -1,5 +1,6 @@
 import {
-  rawKey,
+  ReportDraft,
+  reportDraftKey,
   type AffectedSource,
   type CoverageGap,
   type EventType,
@@ -19,7 +20,13 @@ import { templateNarrative } from './template';
  * Post-window report draft. When a region's settle period has ended and every incident of its
  * window is closed, the report data (BGP flip times, incidents, impact by source, coverage gaps)
  * is collected once and a one-page draft is written: summary, timeline, impact by source and
- * open questions. The draft stays `draft` until a person approves it.
+ * open questions. If an incident is still open ai.report.wait_hours after the settle end, the
+ * draft is written anyway with complete: false. Regions whose settle period ended more than
+ * ai.report.check_days ago are no longer checked.
+ *
+ * The draft (contracts ReportDraft) is written to the raw store at reportDraftKey. It stays
+ * `draft` until a person approves it through the admin module; the api module serves it.
+ * The markdown carries no approval status: readers show the status fields.
  *
  * Every sentence is built from the report data by template (the narrator interface takes only
  * incident summaries); incident lines reuse the stored, grounded incident narratives. The draft
@@ -71,28 +78,8 @@ export interface TimelineEntry {
   text: string;
 }
 
-export interface ReportDraft {
-  kind: 'report';
-  version: 1;
-  status: 'draft' | 'approved';
-  approvedBy: string | null;
-  approvedAt: string | null;
-  regionId: string;
-  campaignId: string;
-  generatedAt: string;
-  templateVersion: string;
-  /** True when the settle period is over, nothing was truncated and every incident is closed. */
-  complete: boolean;
-  /** The data every sentence below was built from. */
-  input: ReportData;
-  sections: {
-    summary: string;
-    timeline: TimelineEntry[];
-    impactBySource: AffectedSource[];
-    openQuestions: string[];
-  };
-  markdown: string;
-}
+/** The contract draft, with the module's typed report data as its input. */
+export type AiReportDraft = Omit<ReportDraft, 'input'> & { input: ReportData };
 
 export function reportRange(region: Pick<Region, 'windowStart' | 'windowEnd'>, settings: Pick<Settings, 'cadence.window.margin_minutes' | 'cadence.settle.hours'>) {
   const from = Date.parse(region.windowStart) - settings['cadence.window.margin_minutes'] * MINUTE;
@@ -101,7 +88,7 @@ export function reportRange(region: Pick<Region, 'windowStart' | 'windowEnd'>, s
 }
 
 /** Raw-store key of a region's draft; one per region and window. */
-export const reportKey = (region: Pick<Region, 'id' | 'windowEnd'>) => rawKey('report', region.windowEnd, encodeURIComponent(region.id));
+export const reportKey = (region: Pick<Region, 'id' | 'windowEnd'>) => reportDraftKey(region.id, region.windowEnd);
 
 async function readPages<T>(maxPages: number, fetchPage: (p: PageRequest) => Promise<Page<T>>): Promise<{ items: T[]; truncated: boolean }> {
   const items: T[] = [];
@@ -257,39 +244,56 @@ function openQuestions(d: ReportData): string[] {
   return q;
 }
 
-function cell(text: string): string {
-  return text.replace(/\|/g, '\\|').replace(/\s+/g, ' ');
+/**
+ * Plain text as inert markdown: HTML and markdown control characters are escaped, so a name
+ * from seed data or D1 ("<b>", "*", "[x](y)") renders as written.
+ */
+export function mdText(text: string): string {
+  return text
+    .replace(/\s+/g, ' ')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/[\\`*_[\]#|~]/g, (c) => `\\${c}`)
+    .replace(/^(\d+)([.)])/, (_m, digits: string, mark: string) => `${digits}\\${mark}`)
+    .replace(/^([-+=])/, '\\$1');
 }
 
-export function renderMarkdown(draft: Omit<ReportDraft, 'markdown'>): string {
+/** The draft as one page of markdown. Every piece of draft text is escaped. */
+export function renderMarkdown(draft: Omit<AiReportDraft, 'markdown'>): string {
   const d = draft.input;
   const lines: string[] = [];
-  lines.push(`# Post-window report: ${d.region.name} (${asn(d.region.asn)})`);
+  lines.push(`# Post-window report: ${mdText(d.region.name)} (${asn(d.region.asn)})`);
   lines.push('');
-  lines.push(
-    draft.status === 'draft'
-      ? `**DRAFT, not approved.** Generated ${utcDateTime(draft.generatedAt)} from template ${draft.templateVersion}.${draft.complete ? '' : ' Data incomplete.'}`
-      : `Approved by ${draft.approvedBy} at ${utcDateTime(draft.approvedAt!)}. Generated ${utcDateTime(draft.generatedAt)} from template ${draft.templateVersion}.`,
-  );
-  lines.push('', '## Summary', '', draft.sections.summary, '', '## Timeline (UTC)', '', '| Time | Event |', '| --- | --- |');
-  for (const e of draft.sections.timeline) lines.push(`| ${utcDateTime(e.at)} | ${cell(e.text)} |`);
+  lines.push(mdText(`Generated ${utcDateTime(draft.generatedAt)} from template ${draft.templateVersion}.${draft.complete ? '' : ' Data incomplete: see the open questions.'}`));
+  lines.push('', '## Summary', '', mdText(draft.sections.summary), '', '## Timeline (UTC)', '', '| Time | Event |', '| --- | --- |');
+  for (const e of draft.sections.timeline) lines.push(`| ${utcDateTime(e.at)} | ${mdText(e.text)} |`);
   lines.push('', '## Impact by source', '');
   if (draft.sections.impactBySource.length === 0) lines.push('No source was affected.');
   else {
     lines.push('| Source | Events | Peak loss % | Minutes |', '| --- | --- | --- | --- |');
     for (const a of draft.sections.impactBySource) {
-      lines.push(`| ${cell(a.metro)} | ${a.eventTypes.join(', ')} | ${a.peakLossPct === null ? 'n/a' : num(a.peakLossPct)} | ${num(a.durationMinutes)} |`);
+      lines.push(`| ${mdText(a.metro)} | ${mdText(a.eventTypes.join(', '))} | ${a.peakLossPct === null ? 'n/a' : num(a.peakLossPct)} | ${num(a.durationMinutes)} |`);
     }
   }
   lines.push('', '## Open questions', '');
   if (draft.sections.openQuestions.length === 0) lines.push('None.');
-  else for (const q of draft.sections.openQuestions) lines.push(`- ${q}`);
+  else for (const q of draft.sections.openQuestions) lines.push(`- ${mdText(q)}`);
   return lines.join('\n') + '\n';
 }
 
-export function buildDraft(data: ReportData, generatedAt: string, settleEnd: string): ReportDraft {
-  const complete = Date.parse(generatedAt) >= Date.parse(settleEnd) && !data.truncated.bgpStates && !data.truncated.incidents && data.incidents.every((i) => i.status === 'closed');
-  const base: Omit<ReportDraft, 'markdown'> = {
+/**
+ * Builds the draft. `openIncident` is true when the region still had an open incident of the
+ * window (one the incident reads may not have reached); such a draft is never complete.
+ */
+export function buildDraft(data: ReportData, generatedAt: string, settleEnd: string, openIncident = false): AiReportDraft {
+  const complete =
+    Date.parse(generatedAt) >= Date.parse(settleEnd) &&
+    !openIncident &&
+    !data.truncated.bgpStates &&
+    !data.truncated.incidents &&
+    data.incidents.every((i) => i.status === 'closed');
+  const base: Omit<AiReportDraft, 'markdown'> = {
     kind: 'report',
     version: 1,
     status: 'draft',
@@ -297,6 +301,7 @@ export function buildDraft(data: ReportData, generatedAt: string, settleEnd: str
     approvedAt: null,
     regionId: data.region.id,
     campaignId: data.campaignId,
+    windowEnd: data.window.end,
     generatedAt,
     templateVersion: REPORT_TEMPLATE_VERSION,
     complete,
@@ -311,25 +316,35 @@ export function buildDraft(data: ReportData, generatedAt: string, settleEnd: str
   return { ...base, markdown: renderMarkdown(base) };
 }
 
-export async function getReportDraft(ctx: ModuleContext, region: Pick<Region, 'id' | 'windowEnd'>): Promise<ReportDraft | null> {
-  const body = await ctx.raw.get(reportKey(region));
-  return body === null ? null : (JSON.parse(body) as ReportDraft);
+/** Writes the draft, checked against the contract schema so readers can parse it. */
+async function putDraft(ctx: ModuleContext, region: Pick<Region, 'id' | 'windowEnd'>, draft: AiReportDraft): Promise<void> {
+  const checked = ReportDraft.parse(JSON.parse(JSON.stringify(draft)));
+  await ctx.raw.put(reportKey(region), JSON.stringify(checked), { regionId: checked.regionId, status: checked.status });
 }
 
-async function putDraft(ctx: ModuleContext, region: Pick<Region, 'id' | 'windowEnd'>, draft: ReportDraft): Promise<void> {
-  await ctx.raw.put(reportKey(region), JSON.stringify(draft), { regionId: draft.regionId, status: draft.status });
-}
+/**
+ * written: the draft was stored. exists: a draft is already stored. not_due: the settle period
+ * is not over. waiting: an incident of the window is open and ai.report.wait_hours have not
+ * passed. expired: the settle period ended more than ai.report.check_days ago.
+ */
+export type DraftResult = 'written' | 'exists' | 'not_due' | 'waiting' | 'expired';
 
-export type DraftResult = 'written' | 'exists' | 'not_due' | 'waiting';
+const DAY = 24 * HOUR;
 
 /** Writes the region's draft once its settle period is over and its incidents are closed. */
 export async function draftReportIfDue(ctx: ModuleContext, region: Region, settings: Settings, at: Date): Promise<DraftResult> {
   const { settleEndMs } = reportRange(region, settings);
-  if (at.getTime() < settleEndMs) return 'not_due';
+  const now = at.getTime();
+  if (now < settleEndMs) return 'not_due';
+  if (now > settleEndMs + settings['ai.report.check_days'] * DAY) return 'expired';
   if ((await ctx.raw.get(reportKey(region))) !== null) return 'exists';
+  // One indexed row read before the full report data: an incident opened up to the settle end
+  // belongs to the window. Later incidents do not hold the draft back.
+  const open = await ctx.repos.incidents.findOpen(region.id);
+  const openInWindow = open !== null && Date.parse(open.openedAt) <= settleEndMs;
+  if (openInWindow && now < settleEndMs + settings['ai.report.wait_hours'] * HOUR) return 'waiting';
   const data = await buildReportData(ctx, region, settings);
-  if (data.incidents.some((i) => i.status !== 'closed')) return 'waiting';
-  await putDraft(ctx, region, buildDraft(data, at.toISOString(), new Date(settleEndMs).toISOString()));
+  await putDraft(ctx, region, buildDraft(data, at.toISOString(), new Date(settleEndMs).toISOString(), openInWindow));
   return 'written';
 }
 
@@ -349,31 +364,3 @@ export async function draftReports(ctx: ModuleContext, at: Date): Promise<Record
   }
   return out;
 }
-
-/**
- * Marks a draft approved by a person and records it in the audit log. Waits for a contract
- * route (see the module's contract requests); nothing calls it from HTTP yet.
- */
-export async function approveReportDraft(ctx: ModuleContext, regionId: string, by: string): Promise<ReportDraft | null> {
-  const region = await ctx.repos.regions.get(regionId);
-  if (!region) return null;
-  const draft = await getReportDraft(ctx, region);
-  if (!draft || draft.status === 'approved') return draft;
-  const at = ctx.clock.now().toISOString();
-  const approved: Omit<ReportDraft, 'markdown'> = { ...draft, status: 'approved', approvedBy: by, approvedAt: at };
-  const next: ReportDraft = { ...approved, markdown: renderMarkdown(approved) };
-  await putDraft(ctx, region, next);
-  await ctx.repos.auditLog.append({
-    at,
-    user: by,
-    role: 'admin',
-    action: 'update',
-    resource: 'reports',
-    resourceId: regionId,
-    before: { status: 'draft' },
-    after: { status: 'approved', approvedAt: at },
-    reason: null,
-  });
-  return next;
-}
-

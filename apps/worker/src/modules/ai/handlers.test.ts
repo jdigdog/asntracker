@@ -1,12 +1,12 @@
-import { makeMessage, type BgpStateInput, type IncidentClosed, type IncidentSummary, type ModuleContext, type Narrator, type Providers } from '@routemon/contracts';
+import { ReportDraft, makeMessage, type BgpStateInput, type IncidentClosed, type IncidentSummary, type ModuleContext, type Narrator, type Providers } from '@routemon/contracts';
 import { loadScenario } from '@routemon/contracts/fixtures';
 import { FakeRawStore, NO_PROVIDERS, captureLogger, createTestContext, createTestDb, fixedClock } from '@routemon/contracts/testing';
 import { createRepositories, createSettingsReader, loadSeed } from '@routemon/storage';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { checkGrounding, incidentFacts, incidentRules } from './grounding';
 import { module } from './index';
-import { NARRATION_PROMPT_VERSION, narrationKey, type NarrationTrace } from './narrate';
-import { approveReportDraft, getReportDraft, reportKey, type ReportDraft } from './report';
+import { NARRATION_PROMPT_VERSION, NarrationUnavailableError, narrationKey, type NarrationTrace } from './narrate';
+import { buildDraft, mdText, reportKey, type AiReportDraft } from './report';
 import { templateNarrative } from './template';
 import { CORRUPTED_REPLY, GOOD_REPLIES, ScriptedNarrator, withTestId } from './testing';
 
@@ -101,7 +101,7 @@ describe('incident narration', () => {
       const inc = (await h.ctx.repos.incidents.get(s.incidentId))!;
       expect(inc.narrativeStatus).toBe('generated');
       expect(inc.narrative).toBe(GOOD_REPLIES[i]);
-      expect(checkGrounding(inc.narrative!, incidentFacts(s), incidentRules(s)).ok).toBe(true);
+      expect(checkGrounding(inc.narrative!, incidentFacts(s), incidentRules(s, 700)).ok).toBe(true);
       // Traceability: input JSON, model, prompt version and output with the narrative.
       expect(inc.narrativeInput).toEqual(s);
       expect(inc.narrativeModel).toBe('test-model');
@@ -126,7 +126,7 @@ describe('incident narration', () => {
     expect(inc.narrativeStatus).toBe('template');
     expect(inc.narrative).toBe(templateNarrative(s!));
     expect(inc.narrative).not.toContain('64999');
-    expect(checkGrounding(inc.narrative!, incidentFacts(s!), incidentRules(s!)).ok).toBe(true);
+    expect(checkGrounding(inc.narrative!, incidentFacts(s!), incidentRules(s!, 700)).ok).toBe(true);
     expect(inc.narrativeInput).toEqual(s);
     const t = await trace(h, s!);
     expect(t.status).toBe('template');
@@ -146,19 +146,78 @@ describe('incident narration', () => {
     expect(inc.narrative).toBe(GOOD_REPLIES[0]);
   });
 
-  it('marks the narrative failed and keeps the facts when the provider fails', async () => {
+  it('catches a reply that writes an invented count in words and stores the template sentence', async () => {
+    const narrator = new ScriptedNarrator(() => 'Seven sources in Region A shifted path over twenty minutes.');
+    const h = await setup({ narrator });
+    const [s] = await storeIncidents(h.ctx);
+    await deliver(h, closedMessage(s!));
+    const inc = (await h.ctx.repos.incidents.get(s!.incidentId))!;
+    expect(narrator.requests).toHaveLength(2);
+    expect(inc.narrativeStatus).toBe('template');
+    expect(inc.narrative).toBe(templateNarrative(s!));
+    expect((await trace(h, s!)).attempts[0]!.problems).toEqual(expect.arrayContaining(['number "Seven" not in input', 'number "twenty" not in input']));
+  });
+
+  it('marks the narrative failed, keeps the facts and throws for a queue retry when the provider fails every attempt', async () => {
     const narrator = new ScriptedNarrator(() => new Error('model unavailable'));
     const h = await setup({ narrator });
     const [s] = await storeIncidents(h.ctx);
-    await expect(deliver(h, closedMessage(s!))).resolves.toBeUndefined();
+    await expect(deliver(h, closedMessage(s!))).rejects.toBeInstanceOf(NarrationUnavailableError);
     const inc = (await h.ctx.repos.incidents.get(s!.incidentId))!;
-    expect(narrator.requests).toHaveLength(1);
-    expect(inc).toMatchObject({ status: 'closed', summary: s, narrative: null, narrativeStatus: 'failed', narrativeInput: s, narrativeModel: 'test-model' });
-    expect((await trace(h, s!)).attempts[0]!.error).toMatch(/model unavailable/);
-
-    // A redelivery tries again.
-    await deliver(h, closedMessage(s!));
+    // The thrown error used up an attempt; the retry ran too.
     expect(narrator.requests).toHaveLength(2);
+    expect(inc).toMatchObject({ status: 'closed', summary: s, narrative: null, narrativeStatus: 'failed', narrativeInput: s, narrativeModel: 'test-model' });
+    const t = await trace(h, s!);
+    expect(t.status).toBe('failed');
+    expect(t.attempts.map((a) => a.error)).toEqual([expect.stringMatching(/model unavailable/), expect.stringMatching(/model unavailable/)]);
+
+    // The queue's redelivery tries again.
+    await expect(deliver(h, closedMessage(s!))).rejects.toBeInstanceOf(NarrationUnavailableError);
+    expect(narrator.requests).toHaveLength(4);
+  });
+
+  it('uses the retry after a thrown error', async () => {
+    const narrator = new ScriptedNarrator((_req, call) => (call === 1 ? new Error('3040: capacity exceeded') : GOOD_REPLIES[0]!));
+    const h = await setup({ narrator });
+    const [s] = await storeIncidents(h.ctx);
+    await deliver(h, closedMessage(s!));
+    const inc = (await h.ctx.repos.incidents.get(s!.incidentId))!;
+    expect(narrator.requests).toHaveLength(2);
+    expect(inc.narrativeStatus).toBe('generated');
+    expect(inc.narrative).toBe(GOOD_REPLIES[0]);
+  });
+
+  it('takes the attempt count and the length limit from settings', async () => {
+    const narrator = new ScriptedNarrator(() => CORRUPTED_REPLY);
+    const h = await setup({ narrator });
+    await h.ctx.repos.settings.set('ai.narrator.attempts', 3, 'test', SEED_AT);
+    const [s] = await storeIncidents(h.ctx);
+    await deliver(h, closedMessage(s!));
+    expect(narrator.requests).toHaveLength(3);
+
+    const short = new ScriptedNarrator(() => GOOD_REPLIES[0]!);
+    const h2 = await setup({ narrator: short });
+    await h2.ctx.repos.settings.set('ai.narrator.max_chars', 50, 'test', SEED_AT);
+    const [s2] = await storeIncidents(h2.ctx);
+    await deliver(h2, closedMessage(s2!));
+    expect((await h2.ctx.repos.incidents.get(s2!.incidentId))!.narrativeStatus).toBe('template');
+    expect((await trace(h2, s2!)).attempts[0]!.problems).toContain('longer than 50 characters');
+  });
+
+  it('bounds a model call by ai.narrator.timeout_seconds', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      const narrator: Narrator = { key: 'hung', narrate: () => new Promise(() => {}) };
+      const h = await setup({ narrator });
+      await h.ctx.repos.settings.set('ai.narrator.timeout_seconds', 5, 'test', SEED_AT);
+      const [s] = await storeIncidents(h.ctx);
+      const done = expect(deliver(h, closedMessage(s!))).rejects.toBeInstanceOf(NarrationUnavailableError);
+      await vi.advanceTimersByTimeAsync(10_000);
+      await done;
+      expect((await trace(h, s!)).attempts.map((a) => a.error)).toEqual([expect.stringMatching(/timed out after 5 s/), expect.stringMatching(/timed out after 5 s/)]);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('uses the template when the retry fails after a rejected reply', async () => {
@@ -221,9 +280,20 @@ async function scenarioSetup(options: { narrate?: boolean; leaveOpen?: number[] 
   return { h, summaries };
 }
 
-async function draftOf(h: Setup): Promise<ReportDraft | null> {
+/** The stored draft, checked against the contract schema. */
+async function draftOf(h: Setup): Promise<AiReportDraft | null> {
   const region = (await h.ctx.repos.regions.get(regionId))!;
-  return getReportDraft(h.ctx, region);
+  const body = await h.raw.get(reportKey(region));
+  return body === null ? null : (ReportDraft.parse(JSON.parse(body)) as unknown as AiReportDraft);
+}
+
+/** Counts the reads that build report data. */
+function spyReportReads(h: Setup) {
+  return {
+    bgpStates: vi.spyOn(h.ctx.repos.bgpStates, 'listForRegion'),
+    incidents: vi.spyOn(h.ctx.repos.incidents, 'list'),
+    findOpen: vi.spyOn(h.ctx.repos.incidents, 'findOpen'),
+  };
 }
 
 const cron = (h: Setup, at: string) => {
@@ -243,7 +313,19 @@ describe('post-window report draft', () => {
     await cron(h, SETTLE_END);
     const d = (await draftOf(h))!;
     expect(d).not.toBeNull();
-    expect(d).toMatchObject({ kind: 'report', status: 'draft', approvedBy: null, approvedAt: null, regionId, campaignId, generatedAt: '2027-01-10T19:00:00.000Z', complete: true });
+    expect(d).toMatchObject({
+      kind: 'report',
+      status: 'draft',
+      approvedBy: null,
+      approvedAt: null,
+      regionId,
+      campaignId,
+      windowEnd: '2027-01-09T19:00:00Z',
+      generatedAt: '2027-01-10T19:00:00.000Z',
+      templateVersion: 'report-v1',
+      complete: true,
+    });
+    expect(reportKey((await h.ctx.repos.regions.get(regionId))!)).toBe(`report-drafts/${encodeURIComponent(regionId)}/2027-01-09T19:00:00Z.json`);
 
     // Report data: BGP flip times and the incidents.
     expect(d.input.prefixes).toEqual([{ prefix: '192.0.2.0/24', flipAt: '2027-01-09T17:03:00Z', fullVisibilityAt: expect.any(String) }]);
@@ -280,13 +362,14 @@ describe('post-window report draft', () => {
       'Metro C: UNREACHABLE was observed. Was it caused by the migration or by the source network?',
     ]);
 
-    // One page of markdown, marked draft.
-    expect(d.markdown).toMatch(/^# Post-window report: Region A \(AS64500\)\n\n\*\*DRAFT, not approved\.\*\*/);
+    // One page of markdown with no approval status line: status lives in the fields.
+    expect(d.markdown).toMatch(/^# Post-window report: Region A \(AS64500\)\n\nGenerated 2027-01-10 19:00 UTC from template report-v1\.\n/);
+    expect(d.markdown).not.toMatch(/draft|approved/i);
     for (const heading of ['## Summary', '## Timeline (UTC)', '## Impact by source', '## Open questions']) expect(d.markdown).toContain(heading);
     expect(d.markdown.split('\n').length).toBeLessThan(60);
 
     // Only region A's settle period is over.
-    expect([...h.raw.objects.keys()].filter((k) => k.startsWith('report/'))).toEqual([reportKey((await h.ctx.repos.regions.get(regionId))!)]);
+    expect([...h.raw.objects.keys()].filter((k) => k.startsWith('report-drafts/'))).toEqual([reportKey((await h.ctx.repos.regions.get(regionId))!)]);
   });
 
   it('writes the draft once', async () => {
@@ -297,10 +380,51 @@ describe('post-window report draft', () => {
     expect(await draftOf(h)).toEqual(first);
   });
 
-  it('waits while an incident of the window is open', async () => {
+  it('waits while an incident of the window is open, without reading the report data', async () => {
     const { h } = await scenarioSetup({ leaveOpen: [1] });
+    const reads = spyReportReads(h);
     await cron(h, SETTLE_END);
+    await cron(h, '2027-01-11T18:59:00Z');
     expect(await draftOf(h)).toBeNull();
+    expect(reads.findOpen).toHaveBeenCalledTimes(2);
+    expect(reads.bgpStates).not.toHaveBeenCalled();
+    expect(reads.incidents).not.toHaveBeenCalled();
+    vi.restoreAllMocks();
+  });
+
+  it('writes an incomplete draft once ai.report.wait_hours have passed with an incident still open', async () => {
+    const { h } = await scenarioSetup({ leaveOpen: [1] });
+    await cron(h, '2027-01-11T19:00:00Z');
+    const d = (await draftOf(h))!;
+    expect(d.complete).toBe(false);
+    expect(d.sections.openQuestions).toContain('The incident opened at 2027-01-09 17:40:30 UTC is still open.');
+    expect(d.markdown).toContain('Data incomplete: see the open questions.');
+  });
+
+  it('takes the wait from settings', async () => {
+    const { h } = await scenarioSetup({ leaveOpen: [1] });
+    await h.ctx.repos.settings.set('ai.report.wait_hours', 0, 'test', SEED_AT);
+    await cron(h, SETTLE_END);
+    expect((await draftOf(h))!.complete).toBe(false);
+  });
+
+  it('does not wait for an incident opened after the settle period', async () => {
+    const { h } = await scenarioSetup();
+    await h.ctx.repos.incidents.open({ id: 'inc:later', campaignId, regionId, openedAt: '2027-01-10T20:00:00Z', anchorEventId: null });
+    await cron(h, '2027-01-10T20:05:00Z');
+    expect((await draftOf(h))!.complete).toBe(true);
+  });
+
+  it('stops checking a region ai.report.check_days after its settle period', async () => {
+    const { h } = await scenarioSetup();
+    const reads = spyReportReads(h);
+    await cron(h, '2027-01-24T19:01:00Z');
+    expect(await draftOf(h)).toBeNull();
+    expect(reads.findOpen).not.toHaveBeenCalledWith(regionId);
+    expect(reads.bgpStates).not.toHaveBeenCalledWith(regionId, expect.anything(), expect.anything());
+    vi.restoreAllMocks();
+    await cron(h, '2027-01-24T18:59:00Z');
+    expect(await draftOf(h)).not.toBeNull();
   });
 
   it('still writes the draft with the narrator off, using template sentences and asking for narratives', async () => {
@@ -312,22 +436,33 @@ describe('post-window report draft', () => {
     expect(d.sections.openQuestions.filter((q) => q.includes('has no narrative'))).toHaveLength(2);
   });
 
-  it('stays a draft until a person approves it, and records the approval', async () => {
+  it('never overwrites a draft a person has approved', async () => {
     const { h } = await scenarioSetup();
     await cron(h, SETTLE_END);
-    h.clock.set('2027-01-11T09:00:00Z');
-    const approved = (await approveReportDraft(h.newContext(), regionId, 'reviewer@example.net'))!;
-    expect(approved).toMatchObject({ status: 'approved', approvedBy: 'reviewer@example.net', approvedAt: '2027-01-11T09:00:00.000Z' });
-    expect(approved.markdown).toContain('Approved by reviewer@example.net at 2027-01-11 09:00 UTC.');
-    expect(await draftOf(h)).toEqual(approved);
-    const audit = await h.ctx.repos.auditLog.list({ resource: 'reports' });
-    expect(audit.items).toHaveLength(1);
-    expect(audit.items[0]).toMatchObject({ user: 'reviewer@example.net', action: 'update', resourceId: regionId, after: { status: 'approved' } });
-    // Approving again changes nothing; a later cron never overwrites it.
-    await approveReportDraft(h.newContext(), regionId, 'other@example.net');
+    const region = (await h.ctx.repos.regions.get(regionId))!;
+    // The admin module approves through the status fields; the markdown is unchanged.
+    const approved = { ...(await draftOf(h))!, status: 'approved' as const, approvedBy: 'reviewer@example.net', approvedAt: '2027-01-11T09:00:00Z' };
+    await h.raw.put(reportKey(region), JSON.stringify(approved), {});
     await cron(h, '2027-01-11T10:00:00Z');
     expect(await draftOf(h)).toEqual(approved);
-    expect((await h.ctx.repos.auditLog.list({ resource: 'reports' })).items).toHaveLength(1);
+  });
+
+  it('escapes names in the markdown, and keeps the section text plain', async () => {
+    const { h } = await scenarioSetup();
+    await cron(h, SETTLE_END);
+    const d = (await draftOf(h))!;
+    const name = '<img src=x onerror=alert(1)> *Region* [x](http://example.net) | A';
+    const metro = '<script>M</script>_1_';
+    const input = { ...d.input, region: { ...d.input.region, name }, impactBySource: d.input.impactBySource.map((a) => ({ ...a, metro })) };
+    const evil = buildDraft(input, d.generatedAt, SETTLE_END);
+    expect(evil.sections.summary).toContain(name);
+    expect(evil.markdown).not.toMatch(/<img|<script|[^\\]\]\(http/);
+    expect(evil.markdown).toContain(`# Post-window report: ${mdText(name)} (AS64500)`);
+    expect(mdText(name)).toBe('&lt;img src=x onerror=alert(1)&gt; \\*Region\\* \\[x\\](http://example.net) \\| A');
+    expect(mdText('192.0.2.0/24 changed')).toBe('192\\.0.2.0/24 changed');
+    expect(mdText('- item')).toBe('\\- item');
+    expect(evil.markdown).toContain(`| ${mdText(metro)} |`);
+    expect(() => ReportDraft.parse(JSON.parse(JSON.stringify(evil)))).not.toThrow();
   });
 
   it('logs a failing region and carries on', async () => {

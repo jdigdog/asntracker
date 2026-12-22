@@ -21,4 +21,4 @@ export const module: WorkerModule = {
 };
 
 export { NARRATION_PROMPT_VERSION, narrateIncident, narrationKey } from './narrate';
-export { REPORT_TEMPLATE_VERSION, approveReportDraft, getReportDraft, reportKey } from './report';
+export { REPORT_TEMPLATE_VERSION, reportKey } from './report';

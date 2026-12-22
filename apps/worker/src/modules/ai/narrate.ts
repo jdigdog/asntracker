@@ -1,4 +1,14 @@
-import { rawKey, type IncidentClosed, type IncidentSummary, type ModuleContext, type NarrativeStatus, type NarrativeUpdate, type Narrator } from '@routemon/contracts';
+import {
+  rawKey,
+  type IncidentClosed,
+  type IncidentSummary,
+  type ModuleContext,
+  type NarrationPromptVersion,
+  type NarrativeStatus,
+  type NarrativeUpdate,
+  type Narrator,
+  type Settings,
+} from '@routemon/contracts';
 import { checkGrounding, incidentFacts, incidentRules } from './grounding';
 import { templateNarrative } from './template';
 
@@ -7,12 +17,23 @@ import { templateNarrative } from './template';
  * nothing else. Its text is stored only when it passes the grounding check; one retry, then the
  * template sentence. With the narrator off, absent or failing, the incident keeps its
  * structured facts and no narrative.
+ *
+ * Tuning comes from settings: ai.narrator.attempts (model calls per incident, a thrown error
+ * counts as one), ai.narrator.max_chars and ai.narrator.timeout_seconds.
  */
 
-/** Prompt version requested from the narrator. Bump it when the prompt rules change. */
-export const NARRATION_PROMPT_VERSION = 'incident-v1';
-/** Model calls per incident: the first attempt and one retry. */
-const ATTEMPTS = 2;
+/** Prompt version requested from the narrator (one of NARRATION_PROMPT_VERSIONS). */
+export const NARRATION_PROMPT_VERSION: NarrationPromptVersion = 'incident-v1';
+
+export type NarrationTuning = Pick<Settings, 'ai.narrator.attempts' | 'ai.narrator.max_chars' | 'ai.narrator.timeout_seconds'>;
+
+/** Thrown when no attempt got a reply, so the queue delivers the message again. */
+export class NarrationUnavailableError extends Error {
+  constructor(readonly incidentId: string, readonly errors: string[]) {
+    super(`narrator gave no reply for ${incidentId}: ${errors.join('; ')}`);
+    this.name = 'NarrationUnavailableError';
+  }
+}
 
 export interface Attempt {
   text: string | null;
@@ -25,7 +46,7 @@ export interface NarrationOutcome {
   status: Exclude<NarrativeStatus, 'none'>;
   narrative: string | null;
   model: string;
-  promptVersion: string;
+  promptVersion: NarrationPromptVersion;
   attempts: Attempt[];
 }
 
@@ -38,26 +59,43 @@ export interface NarrationTrace {
   messageId: string;
   input: IncidentSummary;
   model: string;
-  promptVersion: string;
+  promptVersion: NarrationPromptVersion;
   status: NarrativeStatus;
   narrative: string | null;
   attempts: Attempt[];
 }
 
-export async function narrateIncident(narrator: Narrator, summary: IncidentSummary, model: string): Promise<NarrationOutcome> {
+/**
+ * Bounds one model call by ai.narrator.timeout_seconds. The provider cancels its own call on
+ * its timeout; this bound keeps the handler within its budget whatever the provider does.
+ */
+async function withTimeout<T>(p: Promise<T>, seconds: number): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error(`narrator timed out after ${seconds} s`)), seconds * 1000);
+  });
+  try {
+    return await Promise.race([p, timeout]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+export async function narrateIncident(narrator: Narrator, summary: IncidentSummary, model: string, tuning: NarrationTuning): Promise<NarrationOutcome> {
   const facts = incidentFacts(summary);
-  const rules = incidentRules(summary);
+  const rules = incidentRules(summary, tuning['ai.narrator.max_chars']);
   const attempts: Attempt[] = [];
-  for (let i = 0; i < ATTEMPTS; i++) {
+  for (let i = 0; i < tuning['ai.narrator.attempts']; i++) {
     let text: string;
     let usedModel: string;
     try {
-      const n = await narrator.narrate({ summary, promptVersion: NARRATION_PROMPT_VERSION, model });
+      const n = await withTimeout(narrator.narrate({ summary, promptVersion: NARRATION_PROMPT_VERSION, model }), tuning['ai.narrator.timeout_seconds']);
       text = n.text.trim();
       usedModel = n.model;
     } catch (e) {
+      // A thrown error uses up an attempt like a rejected reply.
       attempts.push({ text: null, model: null, error: String(e), problems: [] });
-      break;
+      continue;
     }
     const check = checkGrounding(text, facts, rules);
     attempts.push({ text, model: usedModel, error: null, problems: check.problems });
@@ -108,7 +146,7 @@ export async function handleIncidentClosed(message: IncidentClosed, ctx: ModuleC
   }
 
   const model = settings['ai.narrator.model'];
-  const outcome = await narrateIncident(narrator, summary, model);
+  const outcome = await narrateIncident(narrator, summary, model, settings);
   const update: NarrativeUpdate = {
     narrative: outcome.narrative,
     narrativeStatus: outcome.status,
@@ -140,4 +178,13 @@ export async function handleIncidentClosed(message: IncidentClosed, ctx: ModuleC
   const fields = { incidentId: incident.id, status: outcome.status, model: outcome.model, attempts: outcome.attempts.length };
   if (outcome.status === 'generated') ctx.log.info('ai: incident narrated', fields);
   else ctx.log.warn('ai: narration fell back', { ...fields, problems: outcome.attempts.flatMap((a) => (a.error ? [a.error] : a.problems)) });
+
+  // No reply at all: the incident shows 'failed' with its facts, and the queue retries the
+  // message (a 'failed' narrative is narrated again on redelivery).
+  if (outcome.status === 'failed') {
+    throw new NarrationUnavailableError(
+      incident.id,
+      outcome.attempts.flatMap((a) => (a.error ? [a.error] : [])),
+    );
+  }
 }
