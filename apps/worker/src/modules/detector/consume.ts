@@ -72,23 +72,29 @@ export async function handleSampleIngested(message: SampleIngested, ctx: ModuleC
   if (!evaluable && !enricher) return;
 
   const previous = evaluable ? await ctx.repos.samples.previousForPair(sample.sourceId, sample.targetId, sample.measuredAt) : null;
-  const pathIds = [sample.pathId, previous?.pathId ?? null].filter((x): x is number => x !== null);
+  // Redelivery after a re-point: an earlier delivery of this message enriched the sample and
+  // re-pointed it (samples.setPath), then failed before its events were written. The message
+  // still names the probe path the collector stored; only enrichment re-points a sample, so a
+  // different id means the sample already points at its enriched path, enriched at its own
+  // measurement time. That probe path is what a probe-basis baseline must judge (see
+  // asPathShiftPath), exactly as on the first delivery.
+  const repointedFrom = message.pathId !== null && sample.pathId !== null && message.pathId !== sample.pathId ? message.pathId : null;
+  const pathIds = [...new Set([sample.pathId, previous?.pathId ?? null, repointedFrom].filter((x): x is number => x !== null))];
   const paths = pathIds.length > 0 ? await ctx.repos.paths.getMany(pathIds) : [];
   let path: Path | null = paths.find((p) => p.id === sample.pathId) ?? null;
   const previousPath = previous?.pathId ? (paths.find((p) => p.id === previous.pathId) ?? null) : null;
+  /** The probe path the sample pointed at before enrichment re-pointed it, if it did. */
+  let probePath: Path | null = repointedFrom === null ? null : (paths.find((p) => p.id === repointedFrom) ?? null);
 
   // Enrichment runs for every stored path, learning targets included, so baselines see
-  // enriched paths from the start.
+  // enriched paths from the start. Not again for a sample an earlier delivery re-pointed.
   //
   // When an origin lookup fails (rate limit, open breaker, budget spent) the sample keeps its
-  // probe path and the path-shape rules skip it: its ASNs come from the probe, the baseline's
-  // from the lookup, so comparing them would raise a false shift. The message is not retried:
-  // a breaker can stay open for minutes and a retry storm would only push loss, latency and
-  // reachability detection late or into the dead-letter queue.
+  // probe path (see the path-shape gate below). The message is not retried: a breaker can stay
+  // open for minutes and a retry storm would only push loss, latency and reachability
+  // detection late or into the dead-letter queue.
   let enrichmentSkipped = false;
-  /** The probe path the sample pointed at before enrichment re-pointed it, if it did. */
-  let probePath: Path | null = null;
-  if (path && enricher) {
+  if (path && enricher && repointedFrom === null) {
     const res = await enrichSamplePath(ctx.repos, enricher, sample, path, ctx.clock.now().toISOString());
     if (res.repointed) {
       probePath = path;
@@ -98,7 +104,7 @@ export async function handleSampleIngested(message: SampleIngested, ctx: ModuleC
     if (res.skipped) {
       enrichmentSkipped = true;
       if (mayLog(ctx, 'enrich.skipped', SKIPPED_LOG_LINES)) {
-        ctx.log.warn('detector: enrichment skipped, path-shape rules not run for this sample', { id: message.id, sampleId: sample.id, error: res.skipped.message, retryAt: res.skipped.retryAt });
+        ctx.log.warn('detector: enrichment skipped, sample keeps its probe path', { id: message.id, sampleId: sample.id, error: res.skipped.message, retryAt: res.skipped.retryAt });
       }
     }
   }
@@ -106,10 +112,23 @@ export async function handleSampleIngested(message: SampleIngested, ctx: ModuleC
   if (!evaluable) return;
 
   const settings = await ctx.settings.all();
-  const rules = activeRules(settings).filter((r) => r.accepts.includes('sample') && !(enrichmentSkipped && PATH_SHAPE_RULES.has(r.type)));
+  let rules = activeRules(settings).filter((r) => r.accepts.includes('sample'));
   if (rules.length === 0) return;
 
   const baseline = await ctx.repos.baselines.get(sample.sourceId, sample.targetId, target.baselineEpoch);
+
+  // A sample whose enrichment was skipped carries probe ASNs. Against an enriched path set they
+  // would raise a false shift, so the path-shape rules skip it. Against a probe-basis set
+  // (built while lookups failed or before enrichment was on) the unchanged probe path is
+  // judged like with like: dropping the rules there would mask AS_PATH_SHIFT for as long as
+  // lookups keep failing, since such a baseline stays on probe paths.
+  if (enrichmentSkipped && baseline?.pathBasis === 'enriched') {
+    rules = rules.filter((r) => !PATH_SHAPE_RULES.has(r.type));
+    if (mayLog(ctx, 'enrich.skipped_rules', SKIPPED_LOG_LINES)) {
+      ctx.log.info('detector: enrichment skipped against an enriched baseline, path-shape rules not run for this sample', { id: message.id, sampleId: sample.id });
+    }
+    if (rules.length === 0) return;
+  }
 
   const shiftPath = has(rules, 'AS_PATH_SHIFT') ? asPathShiftPath(baseline, path, probePath) : path;
   if (shiftPath !== path && mayLog(ctx, 'enrich.probe_baseline', SKIPPED_LOG_LINES)) {
@@ -121,6 +140,12 @@ export async function handleSampleIngested(message: SampleIngested, ctx: ModuleC
     const id = pathShiftEventId('AS_PATH_SHIFT', sample.sourceId, sample.targetId, target.baselineEpoch, shiftPath.asHash);
     if (await raisedBefore(ctx, id, sample.measuredAt)) seenAsHashes.push(shiftPath.asHash);
   }
+  // IP_PATH_SHIFT needs the as_hash unchanged from the previous sample and in the baseline. A
+  // sample re-pointed to an enriched path, judged against a probe-basis baseline, fails the
+  // inBaseline test (its enriched as_hash is not in a probe set), so IP_PATH_SHIFT stays quiet
+  // there by design: comparing it on the probe path instead would mix an enriched previous path
+  // with a probe one. It is a low-severity rule and resumes once the pair's baseline is
+  // recomputed on enriched paths.
   const seenIpHashes: string[] = [];
   if (
     has(rules, 'IP_PATH_SHIFT') &&

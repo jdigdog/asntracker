@@ -58,6 +58,8 @@ async function world(options: WorldOptions = {}): Promise<World> {
   const bus = new FakeBus();
   const clock = fixedClock(SEED_AT);
   await loadSeed(repos, scenario.seed, { now: SEED_AT });
+  // learned() gives each pair 24 samples; the default (48) is two days of hourly rounds.
+  await repos.settings.set('detect.baseline.min_enriched_samples', 12, 'test', SEED_AT);
   const target = (await repos.targets.get(TARGET))!;
   const sources = (await repos.sources.list(CAMPAIGN)).map((s) => s.id).sort();
   // Enrichment goes through the registered module's runtime enricher, with a fake provider.
@@ -365,11 +367,11 @@ describe('baselines with enrichment on', () => {
     const source = w.sources[0]!;
     expect((await baselineOf(w, source)).asHashes).toEqual([{ hash: await probeHash(), share: 1 }]);
 
-    // Enrichment ships. Every pair's next sample is re-pointed to an enriched path whose
-    // as_hash is not in its probe-path baseline.
+    // Enrichment ships. Every pair's next samples are re-pointed to an enriched path whose
+    // as_hash is not in its probe-path baseline: 12 hourly rounds, the world's
+    // detect.baseline.min_enriched_samples.
     sw.on = true;
-    for (const s of w.sources) await w.deliver(await w.add(s, hour(25), NORMAL));
-    for (const s of w.sources) await w.deliver(await w.add(s, hour(26), NORMAL));
+    for (let h = 25; h <= 36; h++) for (const s of w.sources) await w.deliver(await w.add(s, hour(h), NORMAL));
     expect(w.events()).toEqual([]);
     expect(w.logs.entries.some((e) => e.message.includes('AS_PATH_SHIFT judged on the probe path'))).toBe(true);
     expect((await baselineOf(w, source)).pathBasis).toBe('probe');
@@ -443,7 +445,7 @@ describe('baselines with enrichment on', () => {
     const b = await baselineOf(w, w.sources[0]!);
     expect(b.pathBasis).toBe('probe');
     expect(b.asHashes).toEqual([{ hash: await probeHash(), share: 1 }]);
-    const warned = w.logs.entries.filter((e) => e.level === 'warn' && e.message.includes('no sample in the lookback is on an enriched path'));
+    const warned = w.logs.entries.filter((e) => e.level === 'warn' && e.message.includes('too few samples in the lookback are on enriched paths'));
     // Bounded per tick: three pairs here, at most five lines.
     expect(warned.length).toBeGreaterThan(0);
     expect(warned.length).toBeLessThanOrEqual(5);
@@ -455,6 +457,92 @@ describe('baselines with enrichment on', () => {
     expect(w.events()).toEqual([]);
     await w.deliver(await w.add(w.sources[0]!, hour(26), SHIFTED));
     expect(w.events().map((e) => e.type)).toEqual(['AS_PATH_SHIFT']);
+  });
+  it('while lookups keep failing (probe-basis baseline), AS_PATH_SHIFT still judges the unchanged probe path', async () => {
+    // Outage, wrong token scope or an open breaker from the start: every sample is skipped, so
+    // the baseline stays on probe paths. Dropping the path-shape rules for skipped samples would
+    // mask AS_PATH_SHIFT for as long as that lasts.
+    const lookup: OriginLookup = {
+      originAt: async () => {
+        throw new LookupFailedError('breaker open');
+      },
+    };
+    const w = await world({ lookup });
+    await learned(w);
+    expect((await baselineOf(w, w.sources[0]!)).pathBasis).toBe('probe');
+    for (const s of w.sources) await w.deliver(await w.add(s, hour(25), NORMAL));
+    expect(w.events()).toEqual([]);
+    const m = await w.add(w.sources[0]!, hour(25.5), SHIFTED);
+    await w.deliver(m);
+    const events = w.events();
+    expect(events.map((e) => e.type)).toEqual(['AS_PATH_SHIFT']);
+    expect(JSON.parse(String(events[0]!.detail)).asHash).toBe(await asHash(buildHops(SHIFTED)));
+    // The sample kept its probe path.
+    expect((await w.repos.samples.get((m as { sampleId: number }).sampleId))!.pathId).toBe((m as { pathId: number }).pathId);
+    await w.deliver(await w.add(w.sources[1]!, hour(26), NORMAL));
+    expect(w.events().map((e) => e.type)).toEqual(['AS_PATH_SHIFT']);
+  });
+
+  describe('redelivery after a re-point (the handler failed after samples.setPath)', () => {
+    /** A context whose baseline read fails, so the handler throws after enrichment re-pointed the sample. */
+    const failingAfterRepoint = (c: ModuleContext): ModuleContext => {
+      const baselines = new Proxy(c.repos.baselines, {
+        get: (t, k) => {
+          if (k === 'get') return async () => Promise.reject(new Error('D1 unavailable'));
+          const v = Reflect.get(t, k) as unknown;
+          return typeof v === 'function' ? (v as (...a: unknown[]) => unknown).bind(t) : v;
+        },
+      });
+      const repos = new Proxy(c.repos, {
+        get: (t, k) => (k === 'baselines' ? baselines : (Reflect.get(t, k) as unknown)),
+      });
+      return { ...c, repos };
+    };
+
+    async function probeBasisWorld() {
+      const sw = { on: false };
+      const w = await world({ origins: table, switch: sw });
+      await learned(w);
+      expect((await baselineOf(w, w.sources[0]!)).pathBasis).toBe('probe');
+      sw.on = true;
+      return w;
+    }
+
+    it('judges the probe path the message names, so a normal route raises no false AS_PATH_SHIFT', async () => {
+      const w = await probeBasisWorld();
+      const m = await w.add(w.sources[0]!, hour(25), NORMAL);
+      await expect(w.deliver(m, failingAfterRepoint(w.ctx()))).rejects.toThrow('D1 unavailable');
+      // The first attempt re-pointed the sample at its enriched path.
+      const s = (await w.repos.samples.get((m as { sampleId: number }).sampleId))!;
+      expect(s.pathId).not.toBe((m as { pathId: number }).pathId);
+      expect((await w.repos.paths.get(s.pathId!))!.asHash).toBe(await enrichedHash());
+      await w.deliver(m);
+      expect(w.events()).toEqual([]);
+      expect(w.logs.entries.some((e) => e.message.includes('AS_PATH_SHIFT judged on the probe path'))).toBe(true);
+    });
+
+    it('still raises a real new route on redelivery, once', async () => {
+      const w = await probeBasisWorld();
+      const m = await w.add(w.sources[0]!, hour(25), SHIFTED);
+      await expect(w.deliver(m, failingAfterRepoint(w.ctx()))).rejects.toThrow('D1 unavailable');
+      await w.deliver(m);
+      await w.deliver(m);
+      const events = w.events();
+      expect(events.map((e) => e.type)).toEqual(['AS_PATH_SHIFT']);
+      expect(JSON.parse(String(events[0]!.detail)).asHash).toBe(await asHash(buildHops(SHIFTED)));
+    });
+
+    it('does not look up origins again for an already re-pointed sample', async () => {
+      let calls = 0;
+      const w = await world({ origins: (a) => (calls++, table(a)) });
+      await learned(w);
+      const m = await w.add(w.sources[0]!, hour(25), SHIFTED);
+      await expect(w.deliver(m, failingAfterRepoint(w.ctx()))).rejects.toThrow('D1 unavailable');
+      const before = calls;
+      await w.deliver(m);
+      expect(calls).toBe(before);
+      expect(w.events().map((e) => e.type)).toEqual(['AS_PATH_SHIFT']);
+    });
   });
 });
 

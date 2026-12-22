@@ -39,6 +39,7 @@ export const TEST_SETTINGS: Settings = {
   'enrich.campaign_range_max_age_minutes': 5,
   'enrich.lookup.origins_per_5min': 200,
   'enrich.lookup.names_per_5min': 100,
+  'detect.baseline.min_enriched_samples': 48,
 };
 
 export const SOURCE = 'test:src:metro-a';

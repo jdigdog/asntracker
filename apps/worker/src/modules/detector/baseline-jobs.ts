@@ -25,6 +25,7 @@ export const LOSS_BASELINE_SINCE_KEY = 'detect.loss.baseline_since';
 type JobSettings = Pick<
   Settings,
   | 'detect.baseline.min_share'
+  | 'detect.baseline.min_enriched_samples'
   | 'detect.loss.p95_plus_points'
   | 'detect.latency.p95_plus_ratio'
   | 'targets.learning_hours'
@@ -132,10 +133,11 @@ export class BaselineJobs {
       this.settings,
     );
     if (enrichedPathsOnly && baseline.pathBasis === 'probe' && mayLog(this.ctx, 'baseline.probe_fallback', FALLBACK_LOG_LINES)) {
-      this.ctx.log.warn('detector: enrichment is on but no sample in the lookback is on an enriched path; path set built from probe paths', {
+      this.ctx.log.warn('detector: enrichment is on but too few samples in the lookback are on enriched paths; path set built from probe paths', {
         sourceId,
         targetId: target.id,
         epoch: target.baselineEpoch,
+        minEnrichedSamples: this.settings['detect.baseline.min_enriched_samples'],
       });
     }
     await repos.baselines.upsert(baseline);

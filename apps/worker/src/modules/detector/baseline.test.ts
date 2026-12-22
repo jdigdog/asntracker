@@ -12,8 +12,11 @@ const paths = new Map<number, { asHash: string | null; enrichedAt: string | null
   [5, { asHash: 'as-a-probe', enrichedAt: null }],
   [6, { asHash: 'as-b-probe', enrichedAt: null }],
 ]);
-const compute = (samples: ReturnType<typeof sample>[], lossSince: string | null = null, enrichedPathsOnly = false) =>
-  computeBaseline({ sourceId: SOURCE, targetId: TARGET, epoch: 0, computedAt: '2027-01-08T00:00:00Z', samples, paths, lossSince, enrichedPathsOnly }, TEST_SETTINGS);
+const compute = (samples: ReturnType<typeof sample>[], lossSince: string | null = null, enrichedPathsOnly = false, minEnriched = 1) =>
+  computeBaseline(
+    { sourceId: SOURCE, targetId: TARGET, epoch: 0, computedAt: '2027-01-08T00:00:00Z', samples, paths, lossSince, enrichedPathsOnly },
+    { ...TEST_SETTINGS, 'detect.baseline.min_enriched_samples': minEnriched },
+  );
 
 describe('percentile', () => {
   it('uses nearest rank', () => {
@@ -119,10 +122,50 @@ describe('computeBaseline', () => {
       expect(b.rttMs.p50).not.toBeNull();
     });
 
-    it('boundary: one enriched sample is enough to count enriched paths only', () => {
-      const b = compute([sample({ pathId: 5 }), sample({ pathId: 6 }), sample({ pathId: 1 })], null, true);
-      expect(b.pathBasis).toBe('enriched');
-      expect(b.asHashes).toEqual([{ hash: 'as-a', share: 1 }]);
+    describe('detect.baseline.min_enriched_samples', () => {
+      // ECMP: the pair balances over two AS paths. On probe paths both are well represented
+      // (as-a-probe 12, as-b-probe 12); only a couple of samples are enriched yet, all on as-a.
+      const ecmp = (enrichedOnA: number) => [
+        ...Array.from({ length: 12 }, () => sample({ pathId: 5 })),
+        ...Array.from({ length: 12 }, () => sample({ pathId: 6 })),
+        ...Array.from({ length: enrichedOnA }, () => sample({ pathId: 1 })),
+      ];
+      const probeSet = (n: number) => [
+        { hash: 'as-a-probe', share: Math.round((12 / (24 + n)) * 1e6) / 1e6 },
+        { hash: 'as-b-probe', share: Math.round((12 / (24 + n)) * 1e6) / 1e6 },
+      ];
+
+      it('keeps the probe path set with 1 or 2 enriched ECMP samples, so the other ECMP path stays normal', () => {
+        for (const n of [1, 2]) {
+          const b = compute(ecmp(n), null, true, 3);
+          expect(b.pathBasis).toBe('probe');
+          // The enriched as-a samples are counted too (their hash is only one more entry); as-b
+          // stays in the set rather than going missing as it would from an as-a-only set.
+          expect(b.asHashes.slice(0, 2)).toEqual(probeSet(n));
+        }
+      });
+
+      it('boundary: exactly the minimum switches to enriched paths only, one fewer does not', () => {
+        expect(compute(ecmp(3), null, true, 3).pathBasis).toBe('enriched');
+        expect(compute(ecmp(3), null, true, 3).asHashes).toEqual([{ hash: 'as-a', share: 1 }]);
+        expect(compute(ecmp(2), null, true, 3).pathBasis).toBe('probe');
+      });
+
+      it('defaults to 48: a day of hourly enriched samples is not enough', () => {
+        const day = Array.from({ length: 24 }, () => sample({ pathId: 1 }));
+        const b = computeBaseline(
+          { sourceId: SOURCE, targetId: TARGET, epoch: 0, computedAt: '2027-01-08T00:00:00Z', samples: [...day, ...ecmp(0)], paths, lossSince: null, enrichedPathsOnly: true },
+          TEST_SETTINGS,
+        );
+        expect(TEST_SETTINGS['detect.baseline.min_enriched_samples']).toBe(48);
+        expect(b.pathBasis).toBe('probe');
+      });
+
+      it('counts only reached samples with an as_hash on enriched paths', () => {
+        // Two enriched samples, but one is unreached and one has no as_hash: 0 count, not 2.
+        const b = compute([...ecmp(0), unreachedSample({ pathId: 1 }), sample({ pathId: 4 })], null, true, 1);
+        expect(b.pathBasis).toBe('probe');
+      });
     });
   });
 

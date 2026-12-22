@@ -5,7 +5,10 @@ import type { Baseline, BaselinePathBasis, Path, Sample, Settings } from '@route
  * samples it sees (pre-window only, current epoch only).
  */
 
-export type BaselineSettings = Pick<Settings, 'detect.baseline.min_share' | 'detect.loss.p95_plus_points' | 'detect.latency.p95_plus_ratio'>;
+export type BaselineSettings = Pick<
+  Settings,
+  'detect.baseline.min_share' | 'detect.baseline.min_enriched_samples' | 'detect.loss.p95_plus_points' | 'detect.latency.p95_plus_ratio'
+>;
 
 /** Nearest-rank percentile (always a value that was observed). Null for no values. */
 export function percentile(values: readonly number[], p: number): number | null {
@@ -30,8 +33,11 @@ export interface BaselineInput {
    * enrichment points at a probe path, whose hop ASNs come from the probe, not the lookup. Its
    * as_hash can never match an enriched path, so counting it only dilutes the enriched hashes'
    * shares towards detect.baseline.min_share (and later raises false AS_PATH_SHIFTs).
-   * When no reached sample in the input is on an enriched path, the probe paths are counted
-   * instead (pathBasis 'probe'), so AS_PATH_SHIFT is never left without a path set.
+   * While fewer than detect.baseline.min_enriched_samples reached samples in the input are on
+   * enriched paths, the probe paths are counted instead (pathBasis 'probe'): a handful of
+   * enriched samples (enrichment just switched on, or most lookups failing) is too few to
+   * stand for the pair's ECMP spread, and an ECMP path missing from the set would raise false
+   * AS_PATH_SHIFTs. AS_PATH_SHIFT is never left without a path set.
    */
   enrichedPathsOnly: boolean;
   /**
@@ -44,7 +50,7 @@ export interface BaselineInput {
 /**
  * Baseline of one source-target pair.
  * - Paths: share of each as_hash among reached samples with a known as_hash (and, with
- *   enrichedPathsOnly, an enriched path, unless none is: see BaselineInput.enrichedPathsOnly);
+ *   enrichedPathsOnly, an enriched path, unless too few are: see BaselineInput.enrichedPathsOnly);
  *   kept when the share is at least detect.baseline.min_share. Several ECMP paths can all
  *   qualify. pathBasis is 'enriched' when enriched paths were counted, else 'probe'.
  * - Loss and RTT percentiles: reached samples only. An unreached sample is UNREACHABLE's
@@ -58,11 +64,11 @@ export function computeBaseline(input: BaselineInput, settings: BaselineSettings
     const path = s.pathId === null ? undefined : input.paths.get(s.pathId);
     return path && path.asHash !== null ? [{ asHash: path.asHash, enriched: path.enrichedAt !== null }] : [];
   });
-  // With enrichment on, enriched paths only; while none of the lookback is enriched yet
-  // (enrichment just switched on, or every lookup failing), the probe paths, so the pair keeps
-  // a path set rather than none. pathBasis records which, for the consumer.
+  // With enrichment on, enriched paths only, once there are enough of them; until then
+  // (enrichment just switched on, or most lookups failing) the probe paths, so the pair keeps a
+  // path set that covers its ECMP spread. pathBasis records which, for the consumer.
   const enriched = input.enrichedPathsOnly ? withAsHash.filter((p) => p.enriched) : [];
-  const pathBasis: BaselinePathBasis = enriched.length > 0 ? 'enriched' : 'probe';
+  const pathBasis: BaselinePathBasis = enriched.length >= settings['detect.baseline.min_enriched_samples'] ? 'enriched' : 'probe';
   const counted = pathBasis === 'enriched' ? enriched : withAsHash;
 
   const counts = new Map<string, number>();
