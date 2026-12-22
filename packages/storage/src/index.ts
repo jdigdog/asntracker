@@ -7,6 +7,7 @@ import {
   D1BaselineRepository,
   D1EventRepository,
   D1IncidentRepository,
+  D1LookupQuotaRepository,
   D1SeedRunRepository,
   D1SettingsRepository,
 } from './d1/detection';
@@ -39,6 +40,7 @@ export function createRepositories(db: SqlDatabase, options: StorageOptions = {}
     auditLog: new D1AuditLogRepository(db),
     seedRuns: new D1SeedRunRepository(db),
     resources: new D1ResourceStore(db, newId),
+    lookupQuotas: new D1LookupQuotaRepository(db),
   };
 }
 

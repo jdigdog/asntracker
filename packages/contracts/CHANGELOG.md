@@ -3,6 +3,17 @@
 Every change to `packages/contracts` is recorded here. Breaking changes bump the major
 version, and queue message schema changes bump `MESSAGE_VERSION`.
 
+## 1.8.0 (public read on production)
+
+Additive.
+
+- `LookupQuotaRepository` (`repositories.lookupQuotas`) and migration 0004 (`lookup_quota`):
+  fixed-window counters in D1, shared by every isolate. `take(key, windowStart, want, cap,
+  pruneBefore)` grants up to `want` units atomically and never past `cap` in the window.
+- Settings key `api.asn_names.lookups_per_5min` (60): network name lookups /api/asns may make
+  per clock-aligned 5 minutes across all isolates, so public traffic cannot spend the Radar
+  quota that BGP polling and enrichment depend on. (Open follow-up from Phase 3.)
+
 ## 1.7.0 (probe credits)
 
 Additive.

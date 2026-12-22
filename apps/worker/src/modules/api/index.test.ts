@@ -2,10 +2,10 @@ import { LookupFailedError, MODULE_NAMES, examples, reportDraftKey, type AsnName
 import { WINDOW_SCENARIO, loadJson } from '@routemon/contracts/fixtures';
 import { captureLogger, createTestContext, createTestDb, fixedClock } from '@routemon/contracts/testing';
 import { createRepositories, createSettingsReader, loadSeed } from '@routemon/storage';
-import { beforeAll, describe, expect, it } from 'vitest';
+import { beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { ADMIN_EMAILS_KEY, PUBLIC_READ_KEY } from './access';
 import { READ_ROUTES, createApiModule, module } from './index';
-import { ASN_NAMES, CAPS } from './reads';
+import { ASN_NAMES, CAPS, resetNameQuotaMarker } from './reads';
 import {
   ADMIN,
   AUD,
@@ -404,6 +404,49 @@ describe('Access check', () => {
     expect((await h.get(`/api/incidents`, null)).status).toBe(200);
   });
 
+  it('accepts the CF_Authorization cookie on read routes only', async () => {
+    const h = await harness();
+    await h.ctx.repos.settings.set(PUBLIC_READ_KEY, true, 'test', NOW);
+    const cookie = `theme=dark; CF_Authorization=${h.admin}; other=1`;
+    expect((await call(h.api, h.ctx, 'GET', '/api/me', { cookie })).body).toEqual({ user: ADMIN, role: 'admin' });
+    // A bad cookie on a public site is an anonymous reader.
+    expect((await call(h.api, h.ctx, 'GET', '/api/me', { cookie: 'CF_Authorization=garbage' })).body).toEqual({ user: 'anonymous', role: 'viewer' });
+    // The header wins over the cookie.
+    expect((await call(h.api, h.ctx, 'GET', '/api/me', { token: h.viewer, cookie })).body).toEqual({ user: VIEWER, role: 'viewer' });
+    // Without public read, the cookie alone also signs a reader in.
+    await h.ctx.repos.settings.set(PUBLIC_READ_KEY, false, 'test', NOW);
+    expect((await call(h.api, h.ctx, 'GET', '/api/me', { cookie })).status).toBe(200);
+    expect((await call(h.api, h.ctx, 'GET', '/api/me', { cookie: 'CF_Authorization=' })).status).toBe(401);
+  });
+
+  it('shows report drafts to anonymous readers only once approved', async () => {
+    const h = await harness();
+    await h.ctx.repos.settings.set(PUBLIC_READ_KEY, true, 'test', NOW);
+    const region = (await h.ctx.repos.regions.get(h.ids.regionId))!;
+    const path = `/api/regions/${encodeURIComponent(region.id)}/report/draft`;
+    const draft = { ...examples.exampleReportDraft, regionId: region.id, campaignId: region.campaignId, windowEnd: region.windowEnd };
+    await h.ctx.raw.put(reportDraftKey(region.id, region.windowEnd), JSON.stringify(draft));
+    expect((await h.get(path, null)).status).toBe(404);
+    expect((await h.get(path, h.viewer)).status).toBe(200);
+    const approved = { ...draft, status: 'approved', approvedBy: ADMIN, approvedAt: NOW };
+    await h.ctx.raw.put(reportDraftKey(region.id, region.windowEnd), JSON.stringify(approved));
+    const anon = await h.get(path, null);
+    expect(anon.body).toEqual({ draft: { ...approved, approvedBy: 'admin' } });
+    expect(JSON.stringify(anon.body)).not.toContain(ADMIN);
+    expect((await h.get(path, h.viewer)).body).toEqual({ draft: approved });
+  });
+
+  it('hides campaign notes from anonymous readers', async () => {
+    const h = await harness();
+    await h.ctx.repos.settings.set(PUBLIC_READ_KEY, true, 'test', NOW);
+    const campaign = (await h.ctx.repos.campaigns.get(h.ids.campaignId))!;
+    await h.ctx.repos.campaigns.upsert({ ...campaign, notes: ['internal: inferred, confirm'] });
+    const detail = `/api/campaigns/${encodeURIComponent(campaign.id)}`;
+    expect((await h.get('/api/campaigns', null)).body.items.every((c: { notes: string[] }) => c.notes.length === 0)).toBe(true);
+    expect((await h.get(detail, null)).body.campaign.notes).toEqual([]);
+    expect((await h.get(detail, h.viewer)).body.campaign.notes).toEqual(['internal: inferred, confirm']);
+  });
+
   it('hides admin notes and override reasons from anonymous readers of the mesh', async () => {
     const h = await harness();
     await h.ctx.repos.settings.set(PUBLIC_READ_KEY, true, 'test', NOW);
@@ -473,6 +516,7 @@ describe('D1 query budget', () => {
 });
 
 describe('ASN directory', () => {
+  beforeEach(() => resetNameQuotaMarker());
   const path = (h: Harness, asns: string) => `/api/asns${q({ campaignId: h.ids.campaignId, asns })}`;
 
   /** A name lookup that answers from a cache map, spends the budget on misses, and records calls. */
@@ -590,17 +634,63 @@ describe('ASN directory', () => {
     expect(f.stats().networkLookups).toBe(ASN_NAMES.networkLookups);
     expect(f.stats().maxInFlight).toBeLessThanOrEqual(ASN_NAMES.concurrency);
     expect(f.stats().maxInFlight).toBeGreaterThan(1);
-    expect(new Set(f.calls.map((c) => c.budget)).size).toBe(1);
+    // A cache-only pass first (budget 0), then one shared budget for the misses.
+    const budgets = new Set(f.calls.map((c) => c.budget));
+    expect(budgets.size).toBe(2);
 
     // A new request gets a fresh budget.
     const again = await h.get(path(h, '63000'));
     expect(again.body.items[0].name).toBe('AS63000-NAME');
   });
 
-  it('uses a bounded number of queries', async () => {
+  it('uses a bounded number of queries, and takes no quota when every name is cached', async () => {
     const h = await harness();
+    withNames(h, fakeNames().lookup);
+    await h.get(path(h, '64500,64496'));
+    expect(h.db.count).toBeLessThanOrEqual(6);
+    h.db.reset();
+    withNames(h, fakeNames({ cached: { 64500: 'A', 64496: 'B' } }).lookup);
     await h.get(path(h, '64500,64496'));
     expect(h.db.count).toBeLessThanOrEqual(4);
+  });
+
+  it('shares one 5-minute quota across requests (and isolates), from settings', async () => {
+    const h = await harness();
+    await h.ctx.repos.settings.set('api.asn_names.lookups_per_5min', 30, 'test', NOW);
+    const f = fakeNames();
+    withNames(h, f.lookup);
+    const named = (body: { items: { name: string | null }[] }) => body.items.filter((i) => i.name !== null).length;
+    const batch = (from: number) => Array.from({ length: 40 }, (_, i) => from + i).join(',');
+    // A second module instance stands in for another isolate: the count lives in D1.
+    const other = createApiModule({ verifier: h.verifier });
+    expect(named((await h.get(path(h, batch(10000)))).body)).toBe(ASN_NAMES.networkLookups);
+    expect(named((await call(other, h.ctx, 'GET', path(h, batch(20000)), { token: h.viewer })).body)).toBe(30 - ASN_NAMES.networkLookups);
+    expect(named((await h.get(path(h, batch(30000)))).body)).toBe(0);
+    expect(f.stats().networkLookups).toBe(30);
+    // Once this isolate has seen the window spent, misses skip D1 until it rolls.
+    h.db.reset();
+    await h.get(path(h, batch(35000)));
+    expect(h.db.count).toBeLessThanOrEqual(4);
+    // Names already fetched still answer from the cache while the quota is spent.
+    const cachedNames = fakeNames({ cached: { 10000: 'KNOWN' } });
+    withNames(h, cachedNames.lookup);
+    expect((await h.get(path(h, '10000'))).body.items[0].name).toBe('KNOWN');
+    // The next clock-aligned window refills.
+    withNames(h, f.lookup);
+    (h.ctx.clock as ReturnType<typeof fixedClock>).advanceMinutes(5);
+    expect(named((await h.get(path(h, batch(40000)))).body)).toBe(ASN_NAMES.networkLookups);
+  });
+
+  it('answers null names (not 500) when the quota cannot be read', async () => {
+    const h = await harness();
+    withNames(h, fakeNames().lookup);
+    const log = captureLogger();
+    h.ctx.log = log;
+    h.ctx.repos = { ...h.ctx.repos, lookupQuotas: { take: () => Promise.reject(new Error('d1 down')) } };
+    const res = await h.get(path(h, '64500,64496'));
+    expect(res.status).toBe(200);
+    expect(res.body.items.map((i: { name: unknown }) => i.name)).toEqual([null, null]);
+    expect(log.entries.some((e) => e.message === 'asn name quota unavailable')).toBe(true);
   });
 
   it('is behind the same Access check as the other read routes', async () => {

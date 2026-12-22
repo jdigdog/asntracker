@@ -29,6 +29,7 @@
     "ai.narrator.attempts": 2,
     "ai.narrator.max_chars": 700,
     "ai.report.wait_hours": 24,
-    "ai.report.check_days": 14
+    "ai.report.check_days": 14,
+    "api.asn_names.lookups_per_5min": 60
   }
 }

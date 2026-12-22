@@ -53,8 +53,8 @@ export const CAPS = {
 
 /**
  * Bounds on ASN name lookups in one /api/asns request: lookups that may go to the network
- * (cached answers cost nothing) and lookups in flight at once. Contract request: make the
- * first a settings key (api.asn_names.lookups_per_request).
+ * (cached answers cost nothing) and lookups in flight at once. The network lookups also come
+ * out of the shared 5-minute quota (settings api.asn_names.lookups_per_5min).
  */
 export const ASN_NAMES = { networkLookups: 25, concurrency: 8 } as const;
 
@@ -97,13 +97,17 @@ export function me(r: ReadCtx): api.MeResponse {
   return { user: r.identity.user, role: r.identity.role };
 }
 
+/** Campaign notes are internal remarks from the seed: readers without a login get none. */
+const shownCampaign = <C extends { notes: string[] }>(r: ReadCtx, c: C): C => (r.identity.authenticated ? c : { ...c, notes: [] });
+
 export async function listCampaigns(r: ReadCtx): Promise<api.CampaignListResponse> {
-  return { items: await r.ctx.repos.campaigns.list() };
+  return { items: (await r.ctx.repos.campaigns.list()).map((c) => shownCampaign(r, c)) };
 }
 
 export async function getCampaign(r: ReadCtx): Promise<api.CampaignDetailResponse> {
-  const campaign = await r.ctx.repos.campaigns.get(str(r.params.campaignId));
-  if (!campaign) throw notFound('no such campaign');
+  const found = await r.ctx.repos.campaigns.get(str(r.params.campaignId));
+  if (!found) throw notFound('no such campaign');
+  const campaign = shownCampaign(r, found);
   return { campaign, regions: await r.ctx.repos.regions.listByCampaign(campaign.id) };
 }
 
@@ -138,6 +142,44 @@ async function mapBounded<T, R>(items: readonly T[], limit: number, fn: (item: T
   return out;
 }
 
+/** Key of the shared /api/asns name lookup quota in lookup_quota. */
+export const ASN_NAME_QUOTA_KEY = 'api.asn_names';
+export const QUOTA_WINDOW_MS = 5 * MINUTE;
+
+/**
+ * Start of the window this isolate last saw spent. Until the window rolls, misses skip D1, so
+ * requests for uncached ASNs cannot drive D1 writes once the quota is gone.
+ */
+let spentWindow = Number.NEGATIVE_INFINITY;
+
+/** Tests only: forget the isolate's spent marker. */
+export function resetNameQuotaMarker() {
+  spentWindow = Number.NEGATIVE_INFINITY;
+}
+
+/** Units granted from the shared 5-minute quota; 0 when it is spent or cannot be read. */
+async function takeNameQuota(r: ReadCtx, want: number): Promise<number> {
+  const { ctx } = r;
+  const now = ctx.clock.now().getTime();
+  const start = Math.floor(now / QUOTA_WINDOW_MS) * QUOTA_WINDOW_MS;
+  if (start === spentWindow) return 0;
+  try {
+    const granted = await ctx.repos.lookupQuotas.take(
+      ASN_NAME_QUOTA_KEY,
+      new Date(start).toISOString(),
+      want,
+      r.settings.get('api.asn_names.lookups_per_5min'),
+      new Date(start - DAY).toISOString(),
+    );
+    if (granted < want) spentWindow = start;
+    return granted;
+  } catch (e) {
+    if (e instanceof HttpError) throw e;
+    ctx.log.warn('asn name quota unavailable', { module: 'api', error: String(e) });
+    return 0;
+  }
+}
+
 export async function listAsns(r: ReadCtx): Promise<api.AsnListResponse> {
   const { ctx } = r;
   const asns = parseAsnList(str(r.params.asns));
@@ -154,18 +196,33 @@ export async function listAsns(r: ReadCtx): Promise<api.AsnListResponse> {
   const roleOf = (asn: number): AsnRole => roleSets.find(([, set]) => set.has(asn))?.[0] ?? 'other';
 
   // Names: no repository looks up hop names by ASN, so they come from the name lookup alone.
+  // First pass answers from the cache only. Misses then take units from the shared 5-minute
+  // quota in D1 (every isolate counts against it), at most ASN_NAMES.networkLookups per request,
+  // so public traffic cannot spend the API quota that BGP polling and enrichment depend on.
   const lookup = ctx.providers.asnNames;
-  const budget: LookupBudget = { remaining: ASN_NAMES.networkLookups };
-  const nameOf = async (asn: number): Promise<string | null> => {
+  const nameOf = (budget: LookupBudget) => async (asn: number): Promise<string | null | undefined> => {
     if (!lookup) return null;
     try {
       return await lookup.name(asn, { budget });
     } catch (e) {
       if (!(e instanceof LookupFailedError)) ctx.log.warn('asn name lookup failed', { module: 'api', asn, error: String(e) });
-      return null;
+      return undefined;
     }
   };
-  const names = await mapBounded(asns, ASN_NAMES.concurrency, nameOf);
+  const names = await mapBounded(asns, ASN_NAMES.concurrency, nameOf({ remaining: 0 }));
+  const misses = lookup ? asns.flatMap((_asn, i) => (names[i] === undefined ? [i] : [])) : [];
+  if (misses.length > 0) {
+    const granted = await takeNameQuota(r, Math.min(misses.length, ASN_NAMES.networkLookups));
+    if (granted > 0) {
+      const budget: LookupBudget = { remaining: granted };
+      const second = await mapBounded(
+        misses.map((i) => asns[i]!),
+        ASN_NAMES.concurrency,
+        nameOf(budget),
+      );
+      misses.forEach((i, k) => (names[i] = second[k]));
+    }
+  }
   const items: AsnInfo[] = asns.map((asn, i) => ({ asn, name: names[i] ?? null, role: roleOf(asn) }));
   return { items };
 }
@@ -627,5 +684,9 @@ export async function reportDraft(r: ReadCtx): Promise<api.ReportDraftResponse> 
     ctx.log.error('stored report draft is invalid', { module: 'api', key, error: parsed ? parsed.error.issues.slice(0, 3).map((i) => i.message).join('; ') : 'not JSON' });
     throw new HttpError(500, 'internal', 'stored report draft is invalid');
   }
-  return { draft: parsed.data };
+  // Readers without a login see a draft only once an admin has approved it.
+  // and without the approving admin's address.
+  if (r.identity.authenticated) return { draft: parsed.data };
+  if (parsed.data.status !== 'approved') throw notFound('no report draft for this region yet');
+  return { draft: { ...parsed.data, approvedBy: parsed.data.approvedBy === null ? null : 'admin' } };
 }
