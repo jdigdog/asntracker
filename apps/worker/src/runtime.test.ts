@@ -4,7 +4,7 @@ import { createRepositories, createSettingsReader } from '@routemon/storage';
 import { describe, expect, it } from 'vitest';
 import { MODULES } from './index';
 import { listener as bgpListener } from './modules/bgp/index';
-import { bindingForType, dispatchBatch, durableHandler, routeApi, runCron, type QueueMessageLike } from './runtime';
+import { bindingForType, dispatchBatch, durableHandler, namespaceClient, routeApi, runCron, type QueueMessageLike } from './runtime';
 
 function ctx(): ModuleContext & { log: ReturnType<typeof captureLogger> } {
   const repos = createRepositories(createTestDb());
@@ -128,5 +128,16 @@ describe('runCron and routeApi', () => {
     expect(() => durableHandler([{ name: 'bgp', durable: { streamListener: h } }, { name: 'ai', durable: { streamListener: h } }], 'streamListener')).toThrow();
     expect(durableHandler(MODULES, 'streamListener')).toBe(bgpListener);
   });
-});
 
+  it('reaches one Durable Object per name through the namespace', async () => {
+    const calls: string[] = [];
+    const ns = {
+      idFromName: (name: string) => `id:${name}`,
+      get: (id: never) => ({ fetch: async (r: Request) => (calls.push(`${String(id)} ${new URL(r.url).pathname}`), new Response('ok')) }),
+    };
+    const client = namespaceClient(ns);
+    const res = await client.fetch('campaign-1', new Request('https://stream-listener/arm', { method: 'POST' }));
+    expect(await res.text()).toBe('ok');
+    expect(calls).toEqual(['id:campaign-1 /arm']);
+  });
+});

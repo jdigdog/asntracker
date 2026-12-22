@@ -1,7 +1,7 @@
 /**
  * Worker entry point. Lead-owned: module registration and queue wiring only.
  */
-import { MESSAGE_TYPES, type DurableClient, type MessageType, type ModuleContext, type QueueMessage, type RawStore, type WorkerModule } from '@routemon/contracts';
+import { MESSAGE_TYPES, type MessageType, type ModuleContext, type QueueMessage, type RawStore, type WorkerModule } from '@routemon/contracts';
 import { createProviders } from '@routemon/providers';
 import { createRepositories, createSettingsReader } from '@routemon/storage';
 import { module as admin } from './modules/admin/index';
@@ -17,6 +17,7 @@ import {
   durableHandler,
   errorResponse,
   jsonLogger,
+  namespaceClient,
   routeApi,
   runCron,
 } from './runtime';
@@ -55,11 +56,6 @@ function r2RawStore(bucket: R2Bucket): RawStore {
       return obj ? obj.text() : null;
     },
   };
-}
-
-/** One Durable Object instance per name; the request goes to that instance's fetch. */
-function namespaceClient(ns: DurableObjectNamespace): DurableClient {
-  return { fetch: (name, request) => ns.get(ns.idFromName(name)).fetch(request) };
 }
 
 function buildContext(env: Env, waitUntil: (p: Promise<unknown>) => void): ModuleContext {
