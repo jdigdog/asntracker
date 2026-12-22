@@ -1,0 +1,8 @@
+{
+  "synthetic": true,
+  "description": "An empty reply: the adapter throws rather than return blank text.",
+  "documentedShape": "https://developers.cloudflare.com/workers-ai/models/llama-3.1-8b-instruct/",
+  "context": { "summary": "scenarios/window-basic/expected-incidents.json#incidents/0/summary", "promptVersion": "incident-v1", "model": "test-model" },
+  "response": { "response": "   " },
+  "expected": { "error": "NarratorError" }
+}
