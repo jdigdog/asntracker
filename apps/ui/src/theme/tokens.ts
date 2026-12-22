@@ -35,6 +35,10 @@ export interface Theme {
   added: StateColours;
   removed: StateColours;
   changed: StateColours;
+  /**
+   * Mesh cell states. Calm states (unchanged, path shifted, no data, learning) are pale so that
+   * the problem states (degraded, unreachable) are the only saturated colours on the page.
+   */
   states: Record<CellState, StateColours>;
   /** Distinct-path palette; every entry has 3:1 contrast with the surface. */
   paths: string[];
@@ -65,12 +69,12 @@ export const THEMES: Record<ThemeName, Theme> = {
     removed: { fill: '#fde2e1', ink: '#7f1d1d' },
     changed: { fill: '#fff1c2', ink: '#713f12' },
     states: {
-      unchanged: { fill: '#2e7d32', ink: '#ffffff' },
-      path_shifted: { fill: '#1557b0', ink: '#ffffff' },
+      unchanged: { fill: '#dcefdf', ink: '#14532d' },
+      path_shifted: { fill: '#d6e4fb', ink: '#0b3d91' },
       degraded: { fill: '#f6b73c', ink: '#1b1f24' },
       unreachable: { fill: '#b3261e', ink: '#ffffff' },
-      no_data: { fill: '#dfe3e8', ink: '#2f3742' },
-      learning: { fill: '#6a1b9a', ink: '#ffffff' },
+      no_data: { fill: '#eef0f3', ink: '#3b4350' },
+      learning: { fill: '#f0e8f7', ink: '#5b1a87' },
     },
     paths: ['#1557b0', '#c2410c', '#2e7d32', '#7b1fa2', '#00796b', '#ad1457', '#6d4c41', '#455a64'],
     loss: '#b3261e',
@@ -97,12 +101,12 @@ export const THEMES: Record<ThemeName, Theme> = {
     removed: { fill: '#4a1b1b', ink: '#ffcdd2' },
     changed: { fill: '#4a3a10', ink: '#ffe9a8' },
     states: {
-      unchanged: { fill: '#81c995', ink: '#0f1115' },
-      path_shifted: { fill: '#8ab4ff', ink: '#0f1115' },
+      unchanged: { fill: '#1d3a26', ink: '#b9f0c8' },
+      path_shifted: { fill: '#1c2f52', ink: '#c4d9ff' },
       degraded: { fill: '#fdd663', ink: '#0f1115' },
       unreachable: { fill: '#ff8a80', ink: '#0f1115' },
-      no_data: { fill: '#3a404b', ink: '#e7e9ed' },
-      learning: { fill: '#d7aefb', ink: '#0f1115' },
+      no_data: { fill: '#2a2f38', ink: '#c9ced6' },
+      learning: { fill: '#33284a', ink: '#e3c8fd' },
     },
     paths: ['#8ab4ff', '#ffb26b', '#81c995', '#d7aefb', '#4dd0c4', '#f48fb1', '#c8b3a6', '#b0bec5'],
     loss: '#ff8a80',
