@@ -85,7 +85,7 @@ export function TimelineView() {
         <p class="muted">
           {regionShortCode(region.awsRegion)} moves to {asLabel(region.asn)} in the window <InfoTip term="window" label="window" /> {fmtTime(region.windowStart)} to{' '}
           {fmtTime(region.windowEnd)}. Showing {fmtTime(range.from)} to {fmtTime(range.to)} at {resolution} resolution
-          <InfoTip term="resolution" label="resolution" />. Hover the chart for values at any minute; drag or scroll on it to zoom.
+          <InfoTip term="resolution" label="resolution" />. Hover the chart for values at any minute. To zoom, pinch, hold Ctrl and scroll, or drag the slider under it.
         </p>
       </div>
       {learning && (
@@ -216,7 +216,7 @@ function TimelineBody({
       {data.truncated && <p class="notice">This range holds more data than one response carries; zoom in to see all of it.</p>}
       <SelectedPair model={model} />
       <PathLegend model={model} pathText={pathText} />
-      <Chart option={option} height={timelineHeight(model.lanes.length)} label="Region timeline chart" onClick={onClick} onZoom={onZoom} />
+      <Chart option={option} height={timelineHeight(model.lanes.length)} label="Region timeline chart" onClick={onClick} onZoom={onZoom} pageWheel />
       <EventsTable events={data.events} model={model} />
       <section aria-labelledby="lanes-heading">
         <h2 id="lanes-heading">Lanes as text</h2>
