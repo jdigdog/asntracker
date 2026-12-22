@@ -62,7 +62,7 @@ export interface AdminResource {
 }
 
 /** Path segments under /api/admin that are not resources. */
-export const RESERVED_NAMES = ['_modules', 'audit-log', 'settings', 'config'];
+export const RESERVED_NAMES = ['_modules', 'audit-log', 'settings', 'config', 'report-drafts'];
 
 export class ResourceRegistry {
   private readonly byName = new Map<string, AdminResource>();

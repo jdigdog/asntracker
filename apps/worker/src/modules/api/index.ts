@@ -20,6 +20,7 @@ import * as reads from './reads';
  *   asns       1 settings + 1 campaign + 1 regions + 1 sources (names come from the lookup,
  *              at most 25 network lookups and 8 in flight)
  *   report     1 settings + 1 region + 1 watched prefixes + 10 bgp_state pages + 2 incident pages
+ *   draft      1 settings + 1 region (the draft itself is one raw-store read)
  *   others     at most 5
  */
 
@@ -43,6 +44,7 @@ const HANDLERS: Record<string, { handler: Handler; status: number }> = {
   listIncidents: { handler: reads.listIncidents, status: 200 },
   getIncident: { handler: reads.getIncident, status: 200 },
   getRegionReport: { handler: reads.report, status: 200 },
+  getRegionReportDraft: { handler: reads.reportDraft, status: 200 },
 };
 
 /** The read routes this module serves: every non-admin route in the contract table. */

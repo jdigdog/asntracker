@@ -2,6 +2,8 @@ import {
   Asn,
   CONTRACTS_VERSION,
   LookupFailedError,
+  ReportDraft,
+  reportDraftKey,
   type AsnInfo,
   type AsnRole,
   type LookupBudget,
@@ -23,7 +25,7 @@ import {
   type api,
 } from '@routemon/contracts';
 import type { Identity } from './access';
-import { badRequest, checkRange, notFound, openRange, pageLimit, withCursor, type Range, type RequestSettings } from './http';
+import { HttpError, badRequest, checkRange, notFound, openRange, pageLimit, withCursor, type Range, type RequestSettings } from './http';
 
 /**
  * Read-route handlers. Every handler does a bounded number of D1 queries: lists are read in
@@ -597,4 +599,33 @@ export async function report(r: ReadCtx): Promise<api.ReportResponse> {
     incidents: ordered,
     complete,
   };
+}
+
+/* ---------- post-window report draft ---------- */
+
+/**
+ * The draft the ai module wrote for the region's current window (raw store, reportDraftKey).
+ *
+ * A stored draft that does not parse answers 500 and is logged, not 404: the object exists, so
+ * "not written yet" would be false, and the ai module never rewrites an existing key, so a 404
+ * would hide a fault that needs an operator for good.
+ */
+export async function reportDraft(r: ReadCtx): Promise<api.ReportDraftResponse> {
+  const { ctx } = r;
+  const region = await ctx.repos.regions.get(str(r.params.regionId));
+  if (!region) throw notFound('no such region');
+  const key = reportDraftKey(region.id, region.windowEnd);
+  const body = await ctx.raw.get(key);
+  if (body === null) throw notFound('no report draft for this region yet');
+  let parsed: ReturnType<typeof ReportDraft.safeParse> | null = null;
+  try {
+    parsed = ReportDraft.safeParse(JSON.parse(body));
+  } catch {
+    parsed = null;
+  }
+  if (!parsed?.success) {
+    ctx.log.error('stored report draft is invalid', { module: 'api', key, error: parsed ? parsed.error.issues.slice(0, 3).map((i) => i.message).join('; ') : 'not JSON' });
+    throw new HttpError(500, 'internal', 'stored report draft is invalid');
+  }
+  return { draft: parsed.data };
 }

@@ -1,6 +1,6 @@
-import { LookupFailedError, MODULE_NAMES, type AsnNameLookup, type IncidentSummary, type ModuleContext, type RouteSpec } from '@routemon/contracts';
+import { LookupFailedError, MODULE_NAMES, examples, reportDraftKey, type AsnNameLookup, type IncidentSummary, type ModuleContext, type RouteSpec } from '@routemon/contracts';
 import { WINDOW_SCENARIO, loadJson } from '@routemon/contracts/fixtures';
-import { createTestContext, createTestDb, fixedClock } from '@routemon/contracts/testing';
+import { captureLogger, createTestContext, createTestDb, fixedClock } from '@routemon/contracts/testing';
 import { createRepositories, createSettingsReader, loadSeed } from '@routemon/storage';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { ADMIN_EMAILS_KEY, PUBLIC_READ_KEY } from './access';
@@ -98,6 +98,7 @@ describe('api module', () => {
         'getMe',
         'getMesh',
         'getRegionReport',
+        'getRegionReportDraft',
         'getRegionTimeline',
         'getSamplePath',
         'listAsns',
@@ -304,6 +305,23 @@ describe('contract tests: every read route against a fixture-seeded D1', () => {
     expect((await h.get('/api/regions/nope/report')).status).toBe(404);
   });
 
+  it('post-window report draft', async () => {
+    const h = await harness();
+    const path = `/api/regions/${encodeURIComponent(h.ids.regionId)}/report/draft`;
+    expect((await h.get('/api/regions/nope/report/draft')).status).toBe(404);
+    const missing = await check(h, 'getRegionReportDraft', path, 404);
+    expect(missing.error.message).toMatch(/no report draft/);
+
+    const region = (await h.ctx.repos.regions.get(h.ids.regionId))!;
+    const draft = { ...examples.exampleReportDraft, regionId: region.id, campaignId: region.campaignId, windowEnd: region.windowEnd };
+    // A draft of another window is not this window's draft.
+    await h.ctx.raw.put(reportDraftKey(region.id, '2026-01-01T00:00:00Z'), JSON.stringify({ ...draft, windowEnd: '2026-01-01T00:00:00Z' }));
+    expect((await h.get(path)).status).toBe(404);
+    await h.ctx.raw.put(reportDraftKey(region.id, region.windowEnd), JSON.stringify(draft));
+    // A viewer reads it.
+    expect(await check(h, 'getRegionReportDraft', path)).toEqual({ draft });
+  });
+
   it('ASN directory', async () => {
     const h = await harness();
     const body = await check(h, 'listAsns', `/api/asns${q({ campaignId: h.ids.campaignId, asns: '64500,64511,64496' })}`);
@@ -402,6 +420,24 @@ describe('Access check', () => {
     const h = await harness();
     // Status 0: the module declined the request, so the runtime's 404 applies.
     expect((await h.get('/api/incidents/%E0%A4%A', h.admin)).status).toBe(0);
+  });
+});
+
+describe('report draft storage faults', () => {
+  it('answers 500 and logs when the stored draft is not JSON or not a ReportDraft', async () => {
+    const h = await harness();
+    const log = captureLogger();
+    const ctx = { ...h.ctx, log };
+    const region = (await h.ctx.repos.regions.get(h.ids.regionId))!;
+    const key = reportDraftKey(region.id, region.windowEnd);
+    const path = `/api/regions/${encodeURIComponent(region.id)}/report/draft`;
+    for (const body of ['{not json', JSON.stringify({ ...examples.exampleReportDraft, status: 'published' })]) {
+      await h.ctx.raw.put(key, body);
+      const res = await call(h.api, ctx, 'GET', path, { token: h.viewer });
+      expect(res.status).toBe(500);
+      expect(res.body.error.code).toBe('internal');
+    }
+    expect(log.entries.filter((e) => e.level === 'error' && e.message === 'stored report draft is invalid')).toHaveLength(2);
   });
 });
 
