@@ -14,8 +14,12 @@ doubles): it must add the two new members. Additive for modules.
   and a per-invocation `LookupBudget`. A lookup that cannot answer throws `LookupFailedError`
   (with `retryAt` when known); `null` now means only "no covering route" / "no name".
 - Settings keys `enrich.own_state_max_age_minutes` (360), `enrich.campaign_range_max_age_minutes`
-  (5), `enrich.lookup.max_per_invocation` (300, origin lookups) and
-  `enrich.lookup.names_max_per_invocation` (100).
+  (5), `enrich.lookup.origins_per_5min` (200) and `enrich.lookup.names_per_5min` (100).
+  The lookup budgets are per 5 minutes, not per invocation: the sample.ingested consumer now
+  runs with `max_concurrency = 1`, so one isolate-wide window bounds the calls that share the
+  API quota with BGP polling (at most 150 polls per 5 minutes).
+- `Baseline.pathBasis` (`'probe' | 'enriched'`) and migration 0003 (`baselines.path_basis`,
+  default `'probe'`), so the detector can tell baselines built before enrichment was on.
 - `SPECIAL_USE_RANGES` and `isGlobalAddress` in `net.ts`; the guardrail allows exactly these
   literals.
 - `net.ts`: `parsePrefixText`, `cidrWithin`, `isIpAddress`, `cidrLength`, shared prefix

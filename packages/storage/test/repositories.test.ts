@@ -173,11 +173,12 @@ describe('bgp repositories', () => {
 
 describe('detection repositories', () => {
   it('never overwrites a frozen baseline', async () => {
-    const b = { sourceId, targetId, epoch: 0, computedAt: NOW, frozen: false, asHashes: [{ hash: 'h1', share: 1 }], lossPct: { p50: 0, p95: 0 }, rttMs: { p50: 10, p95: 11 }, sampleCount: 48 };
+    const b = { sourceId, targetId, epoch: 0, computedAt: NOW, frozen: false, asHashes: [{ hash: 'h1', share: 1 }], pathBasis: 'enriched' as const, lossPct: { p50: 0, p95: 0 }, rttMs: { p50: 10, p95: 11 }, sampleCount: 48 };
     await repos.baselines.upsert(b);
     expect(await repos.baselines.freeze([targetId])).toBe(1);
     await repos.baselines.upsert({ ...b, asHashes: [{ hash: 'h2', share: 1 }] });
     expect((await repos.baselines.get(sourceId, targetId, 0))!.asHashes).toEqual([{ hash: 'h1', share: 1 }]);
+    expect((await repos.baselines.get(sourceId, targetId, 0))!.pathBasis).toBe('enriched');
   });
 
   it('stores events idempotently and groups them into incidents', async () => {

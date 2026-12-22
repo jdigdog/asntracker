@@ -95,6 +95,9 @@ dead_letter_queue = "routemon-dead-letter-staging"
 [[env.staging.queues.consumers]]
 queue = "routemon-sample-ingested-staging"
 max_batch_size = 50
+# One batch at a time: hop-enrichment lookups share the API quota with BGP polling and are
+# bounded per 5 minutes in the isolate (enrich.lookup.*_per_5min).
+max_concurrency = 1
 max_batch_timeout = 5
 max_retries = 5
 dead_letter_queue = "routemon-dead-letter-staging"
@@ -192,6 +195,9 @@ dead_letter_queue = "routemon-dead-letter-production"
 [[env.production.queues.consumers]]
 queue = "routemon-sample-ingested-production"
 max_batch_size = 50
+# One batch at a time: hop-enrichment lookups share the API quota with BGP polling and are
+# bounded per 5 minutes in the isolate (enrich.lookup.*_per_5min).
+max_concurrency = 1
 max_batch_timeout = 5
 max_retries = 5
 dead_letter_queue = "routemon-dead-letter-production"

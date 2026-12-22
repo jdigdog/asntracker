@@ -53,13 +53,13 @@ export const SettingsSchema = z
     /** Cached routing-table answers for addresses inside a campaign range are used only this fresh. */
     'enrich.campaign_range_max_age_minutes': positiveInt.default(5),
     /**
-     * Origin lookups that go to the network in one invocation; past it, enrichment is skipped
-     * for the rest of the batch. Sized so a cold isolate enriches most of a 50-sample batch while
-     * staying well inside the API quota shared with BGP polling.
+     * Origin lookups that may go to the network per 5 minutes, across the isolate (the
+     * sample.ingested consumer runs one batch at a time). Past it, enrichment is skipped until
+     * the window rolls. Keeps enrichment well inside the API quota it shares with BGP polling.
      */
-    'enrich.lookup.max_per_invocation': positiveInt.default(300),
-    /** Name lookups that go to the network in one invocation; past it, names stay empty. */
-    'enrich.lookup.names_max_per_invocation': positiveInt.default(100),
+    'enrich.lookup.origins_per_5min': positiveInt.default(200),
+    /** Name lookups that may go to the network per 5 minutes; past it, names stay empty. */
+    'enrich.lookup.names_per_5min': positiveInt.default(100),
   })
   .meta({ id: 'Settings' });
 export type Settings = z.infer<typeof SettingsSchema>;

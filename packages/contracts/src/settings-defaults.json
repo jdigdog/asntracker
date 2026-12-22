@@ -20,7 +20,7 @@
     "detect.baseline.lookback_days": 14,
     "enrich.own_state_max_age_minutes": 360,
     "enrich.campaign_range_max_age_minutes": 5,
-    "enrich.lookup.max_per_invocation": 300,
-    "enrich.lookup.names_max_per_invocation": 100
+    "enrich.lookup.origins_per_5min": 200,
+    "enrich.lookup.names_per_5min": 100
   }
 }

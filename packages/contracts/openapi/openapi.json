@@ -329,6 +329,9 @@
               ]
             }
           },
+          "pathBasis": {
+            "$ref": "#/components/schemas/BaselinePathBasis"
+          },
           "lossPct": {
             "$ref": "#/components/schemas/Percentiles"
           },
@@ -348,9 +351,17 @@
           "computedAt",
           "frozen",
           "asHashes",
+          "pathBasis",
           "lossPct",
           "rttMs",
           "sampleCount"
+        ]
+      },
+      "BaselinePathBasis": {
+        "type": "string",
+        "enum": [
+          "probe",
+          "enriched"
         ]
       },
       "BgpIngestedMessage": {
@@ -3514,13 +3525,13 @@
             "exclusiveMinimum": 0,
             "maximum": 9007199254740991
           },
-          "enrich.lookup.max_per_invocation": {
-            "default": 300,
+          "enrich.lookup.origins_per_5min": {
+            "default": 200,
             "type": "integer",
             "exclusiveMinimum": 0,
             "maximum": 9007199254740991
           },
-          "enrich.lookup.names_max_per_invocation": {
+          "enrich.lookup.names_per_5min": {
             "default": 100,
             "type": "integer",
             "exclusiveMinimum": 0,
