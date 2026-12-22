@@ -171,7 +171,8 @@ describe('budget guard', () => {
   it('a pool too small for the tick drops elevated rounds and keeps baseline', () => {
     const seoul = regionByName('Seoul');
     const at = new Date(Date.parse(seoul.windowStart) + 2 * 60_000);
-    const tiny: ProbeLimits = { remaining: 0, limitPerHour: 500, resetAt: null, creditsRemaining: 5 };
+    // A large hourly limit isolates the per-tick check: the hour allows the window, this tick does not.
+    const tiny: ProbeLimits = { remaining: 0, limitPerHour: 1_000_000, resetAt: null, creditsRemaining: 5 };
     const r = planTick({ at, regions: plan.regions, targets: plan.targets, sources: SOURCES, settings, limits: tiny });
     expect(r.due).toEqual([]);
     expect(r.droppedForRemaining.map((d) => d.mode)).toContain('window');
