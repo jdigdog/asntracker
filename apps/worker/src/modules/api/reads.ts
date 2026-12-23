@@ -5,6 +5,7 @@ import {
   ReportDraft,
   reportDraftKey,
   type AsnInfo,
+  type AsnSighting,
   type AsnRole,
   type LookupBudget,
   type AffectedSource,
@@ -225,6 +226,56 @@ export async function listAsns(r: ReadCtx): Promise<api.AsnListResponse> {
   }
   const items: AsnInfo[] = asns.map((asn, i) => ({ asn, name: names[i] ?? null, role: roleOf(asn) }));
   return { items };
+}
+
+/* ---------- campaign ASN announcements ---------- */
+
+/** Most sightings one announcements response reads (one row per region ASN and prefix). */
+export const ANNOUNCEMENT_SIGHTINGS = 2000;
+
+export async function asnAnnouncements(r: ReadCtx): Promise<api.AsnAnnouncementsResponse> {
+  const { ctx } = r;
+  const campaign = await ctx.repos.campaigns.get(str(r.params.campaignId));
+  if (!campaign) throw notFound('no such campaign');
+  const regions = (await ctx.repos.regions.listByCampaign(campaign.id)).filter((g) => g.enabled);
+  const sightings = await ctx.repos.asnSightings.list([...new Set(regions.map((g) => g.asn))], ANNOUNCEMENT_SIGHTINGS);
+  const byAsn = new Map<number, AsnSighting[]>();
+  for (const s of sightings) {
+    let list = byAsn.get(s.asn);
+    if (!list) byAsn.set(s.asn, (list = []));
+    list.push(s);
+  }
+  const min = (xs: string[]) => (xs.length === 0 ? null : xs.reduce((a, b) => (b < a ? b : a)));
+  const max = (xs: string[]) => (xs.length === 0 ? null : xs.reduce((a, b) => (b > a ? b : a)));
+
+  const items: api.AsnAnnouncement[] = regions.map((g) => {
+    const seen = byAsn.get(g.asn) ?? [];
+    const live = seen.filter((s) => s.goneAt === null);
+    const prefixes = [...seen]
+      .sort((a, b) => Number(a.goneAt !== null) - Number(b.goneAt !== null) || b.lastSeenAt.localeCompare(a.lastSeenAt) || a.prefix.localeCompare(b.prefix))
+      .map(({ asn: _asn, ...rest }) => rest);
+    return {
+      asn: g.asn,
+      regionId: g.id,
+      regionName: g.name,
+      window: { start: g.windowStart, end: g.windowEnd },
+      status: live.length > 0 ? 'announcing' : seen.length > 0 ? 'withdrawn' : 'not_seen',
+      firstSeenAt: min(seen.map((s) => s.firstSeenAt)),
+      lastSeenAt: max(seen.map((s) => s.lastSeenAt)),
+      prefixes,
+    };
+  });
+  const rank = { announcing: 0, withdrawn: 1, not_seen: 2 } as const;
+  items.sort((a, b) => rank[a.status] - rank[b.status] || a.window.start.localeCompare(b.window.start) || a.asn - b.asn);
+  const announcing = items.filter((i) => i.status === 'announcing');
+  return {
+    campaignId: campaign.id,
+    at: ctx.clock.now().toISOString(),
+    announcingCount: announcing.length,
+    latestFirstSeenAt: max(announcing.flatMap((i) => i.prefixes.filter((p) => p.goneAt === null).map((p) => p.firstSeenAt))),
+    items,
+    truncated: sightings.length >= ANNOUNCEMENT_SIGHTINGS,
+  };
 }
 
 /* ---------- mesh ---------- */

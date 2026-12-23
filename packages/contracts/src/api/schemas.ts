@@ -3,7 +3,7 @@ import { Asn, Cidr, Cursor, Id, IsoTimestamp, Json, RowId, pageOf } from '../com
 import { ResourceDefinition } from '../admin/resource';
 import { AsnInfo } from '../domain/asn';
 import { AuditEntry, Role } from '../domain/audit';
-import { BgpState, CoverageGap } from '../domain/bgp';
+import { AsnSighting, BgpState, CoverageGap } from '../domain/bgp';
 import { Campaign, Port, ProbeProtocol, ProbeType } from '../domain/campaign';
 import { Event } from '../domain/event';
 import { AffectedSource, Incident } from '../domain/incident';
@@ -198,6 +198,48 @@ export const ReportResponse = z
   })
   .meta({ id: 'ReportResponse' });
 export type ReportResponse = z.infer<typeof ReportResponse>;
+
+/* ---------- campaign ASN announcements (1.9.0) ---------- */
+
+/**
+ * announcing: some prefix is announced with the ASN in its AS_PATH at its latest poll;
+ * withdrawn: seen before, on no prefix now; not_seen: never seen.
+ */
+export const AnnouncementStatus = z.enum(['announcing', 'withdrawn', 'not_seen']).meta({ id: 'AnnouncementStatus' });
+export type AnnouncementStatus = z.infer<typeof AnnouncementStatus>;
+
+export const AsnAnnouncement = z
+  .object({
+    asn: Asn,
+    regionId: Id,
+    regionName: z.string(),
+    window: z.object({ start: IsoTimestamp, end: IsoTimestamp }),
+    status: AnnouncementStatus,
+    /** Earliest sighting on any prefix; null when never seen. */
+    firstSeenAt: IsoTimestamp.nullable(),
+    /** Latest sighting on any prefix; null when never seen. */
+    lastSeenAt: IsoTimestamp.nullable(),
+    /** Prefixes the ASN has been seen on, still-announced first, then newest lastSeenAt first. */
+    prefixes: z.array(AsnSighting.omit({ asn: true })),
+  })
+  .meta({ id: 'AsnAnnouncement' });
+export type AsnAnnouncement = z.infer<typeof AsnAnnouncement>;
+
+export const AsnAnnouncementsResponse = z
+  .object({
+    campaignId: Id,
+    at: IsoTimestamp,
+    /** Region ASNs with status announcing. Drives the alert flag on the tab. */
+    announcingCount: z.number().int().min(0),
+    /** Newest firstSeenAt among announcing prefixes; lets a client tell new announcements apart. */
+    latestFirstSeenAt: IsoTimestamp.nullable(),
+    /** One per enabled region: announcing first, then by window start. */
+    items: z.array(AsnAnnouncement),
+    /** True when more sightings existed than one response reads. */
+    truncated: z.boolean(),
+  })
+  .meta({ id: 'AsnAnnouncementsResponse' });
+export type AsnAnnouncementsResponse = z.infer<typeof AsnAnnouncementsResponse>;
 
 /* ---------- admin ---------- */
 

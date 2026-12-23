@@ -14,7 +14,7 @@ import {
 } from '@routemon/contracts';
 import { minuteFloor, stateMessageId, storageSafe } from './ids';
 import { regionByAsn } from './regions';
-import { MAX_REFRESH_RANGES_PER_TICK, refreshWatchList, staleRanges } from './watchlist';
+import { MAX_REFRESH_RANGES_PER_TICK, originScanAsns, refreshWatchList, scanOrigins, staleRanges } from './watchlist';
 
 /**
  * Route poller, run from the minute cron. Each watched prefix is polled at the cadence of its
@@ -45,6 +45,7 @@ type PollSettings = Pick<
   | 'bgp.watchlist.refresh_hours'
   | 'cadence.window.margin_minutes'
   | 'cadence.settle.hours'
+  | 'bgp.origin_scan.asns_per_tick'
 >;
 
 export function pollPeriod(mode: RegionMode, s: PollSettings): number {
@@ -138,6 +139,8 @@ export interface PollReport {
   skippedOverCap: number;
   rateLimitedUntil: string | null;
   refreshed: string[];
+  /** Region ASNs whose originated prefixes were looked up this tick. */
+  originScan: number[];
   providerCalls: number;
 }
 
@@ -165,6 +168,7 @@ export async function pollCampaign(ctx: ModuleContext, campaign: Campaign, tick:
     skippedOverCap: 0,
     rateLimitedUntil: null,
     refreshed: [],
+    originScan: [],
     providerCalls: 0,
   };
 
@@ -179,7 +183,8 @@ export async function pollCampaign(ctx: ModuleContext, campaign: Campaign, tick:
   let watched: WatchedPrefix[] = await ctx.repos.watchedPrefixes.list(campaign.id);
   // Refresh only on baseline-cadence ticks, so a failing lookup is retried a few times an hour
   // at most, never every minute during a window.
-  const stale = isDue(tick, pollPeriod('baseline', settings)) ? staleRanges(campaign, watched, tick, settings).slice(0, MAX_REFRESH_RANGES_PER_TICK) : [];
+  const baselineTick = isDue(tick, pollPeriod('baseline', settings));
+  const stale = baselineTick ? staleRanges(campaign, watched, tick, settings).slice(0, MAX_REFRESH_RANGES_PER_TICK) : [];
   let rateLimitedAt: string | null = null;
   if (stale.length > 0) {
     const r = await refreshWatchList(ctx, campaign, regions, watched, stale, tick, settings);
@@ -187,6 +192,15 @@ export async function pollCampaign(ctx: ModuleContext, campaign: Campaign, tick:
     report.refreshed = r.ranges;
     rateLimitedAt = r.rateLimitedUntil;
     watched = await ctx.repos.watchedPrefixes.list(campaign.id);
+  }
+  // Prefixes the region ASNs originate outside the published ranges, a few ASNs per baseline tick.
+  const scanAsns = baselineTick && !rateLimitedAt ? originScanAsns(regions, tick, settings['bgp.origin_scan.asns_per_tick'], pollPeriod('baseline', settings)) : [];
+  if (scanAsns.length > 0 && provider.prefixesOriginatedBy) {
+    const r = await scanOrigins(ctx, campaign, regions, watched, scanAsns, tick);
+    report.providerCalls += r.calls;
+    report.originScan = r.asns;
+    rateLimitedAt = r.rateLimitedUntil;
+    if (r.added > 0 || r.deactivated > 0) watched = await ctx.repos.watchedPrefixes.list(campaign.id);
   }
 
   // Published ranges are always polled, even before their first watch-list row exists.
@@ -281,6 +295,18 @@ export async function pollPrefix(
   }
 
   const id = await ctx.repos.bgpStates.insert({ ...state, prefix: w.prefix, regionId, rawKey: key });
+  try {
+    const share = new Map(state.origins.map((o) => [o.asn, o.peerShare]));
+    await ctx.repos.asnSightings.recordPoll({
+      prefix: w.prefix,
+      regionId,
+      polledAt: state.polledAt,
+      seen: state.campaignAsnsSeen.map((asn) => ({ asn, peerShare: share.get(asn) ?? null })),
+    });
+  } catch (e) {
+    // The state row is stored; the next stored poll of the prefix brings the sightings up to date.
+    ctx.log.warn('bgp: sighting write failed', { prefix: w.prefix, error: String(e) });
+  }
   await ctx.bus.send(
     makeMessage('bgp.ingested', {
       id: stateMessageId(id),

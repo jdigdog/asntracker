@@ -275,6 +275,49 @@ export function createMockServer(data: MockData, opts: MockServerOptions = {}): 
     return { items: asns.map((asn) => ({ asn, name: nameOf(asn), role: roleSets.find(([, set]) => set.has(asn))?.[0] ?? 'other' })) };
   }
 
+  /**
+   * Campaign ASN announcements, like the real route: sightings derived from the dataset's BGP
+   * states in poll order (a later poll of a prefix without the ASN marks it gone).
+   */
+  function asnAnnouncements(campaignId: string): api.AsnAnnouncementsResponse {
+    const campaign = campaignOr404(campaignId);
+    const regions = data.regions.filter((r) => r.campaignId === campaign.id && r.enabled);
+    const wanted = new Set(regions.map((r) => r.asn));
+    type Row = api.AsnAnnouncement['prefixes'][number] & { asn: number };
+    const rows = new Map<string, Row>();
+    const states = data.bgpStates.filter((s) => Date.parse(s.polledAt) <= Date.parse(data.now)).sort((a, b) => a.polledAt.localeCompare(b.polledAt) || a.id - b.id);
+    for (const s of states) {
+      const share = new Map(s.origins.map((o) => [o.asn, o.peerShare]));
+      const seen = new Set(s.campaignAsnsSeen.filter((a) => wanted.has(a)));
+      for (const asn of seen) {
+        const key = `${asn}|${s.prefix}`;
+        const prev = rows.get(key);
+        const peerShare = share.get(asn) ?? null;
+        rows.set(key, {
+          asn, prefix: s.prefix, regionId: s.regionId, firstSeenAt: prev?.firstSeenAt ?? s.polledAt, lastSeenAt: s.polledAt,
+          asOrigin: peerShare !== null, everAsOrigin: (prev?.everAsOrigin ?? false) || peerShare !== null, peerShare, goneAt: null,
+        });
+      }
+      for (const r of rows.values()) if (r.prefix === s.prefix && !seen.has(r.asn) && r.goneAt === null) r.goneAt = s.polledAt;
+    }
+    const items: api.AsnAnnouncement[] = regions.map((g) => {
+      const seen = [...rows.values()].filter((r) => r.asn === g.asn);
+      const sorted = [...seen].sort((a, b) => Number(a.goneAt !== null) - Number(b.goneAt !== null) || b.lastSeenAt.localeCompare(a.lastSeenAt));
+      return {
+        asn: g.asn, regionId: g.id, regionName: g.name, window: { start: g.windowStart, end: g.windowEnd },
+        status: seen.some((r) => r.goneAt === null) ? 'announcing' : seen.length > 0 ? 'withdrawn' : 'not_seen',
+        firstSeenAt: seen.map((r) => r.firstSeenAt).sort()[0] ?? null,
+        lastSeenAt: seen.map((r) => r.lastSeenAt).sort().at(-1) ?? null,
+        prefixes: sorted.map(({ asn: _asn, ...rest }) => rest),
+      };
+    });
+    const rank = { announcing: 0, withdrawn: 1, not_seen: 2 } as const;
+    items.sort((a, b) => rank[a.status] - rank[b.status] || a.window.start.localeCompare(b.window.start) || a.asn - b.asn);
+    const announcing = items.filter((i) => i.status === 'announcing');
+    const firsts = announcing.flatMap((i) => i.prefixes.filter((p) => p.goneAt === null).map((p) => p.firstSeenAt)).sort();
+    return { campaignId: campaign.id, at: data.now, announcingCount: announcing.length, latestFirstSeenAt: firsts.at(-1) ?? null, items, truncated: false };
+  }
+
   function cadenceMinutes(mode: Sample['mode']) {
     if (mode === 'window') return setting('cadence.window.mtr_minutes');
     if (mode === 'settle') return setting('cadence.settle.mtr_minutes');
@@ -691,6 +734,7 @@ export function createMockServer(data: MockData, opts: MockServerOptions = {}): 
       return { campaign, regions: data.regions.filter((r) => r.campaignId === campaign.id) };
     },
     listAsns: (p) => asnDirectory(String(p.campaignId), String(p.asns)),
+    getAsnAnnouncements: (p) => asnAnnouncements(String(p.campaignId)),
     getMesh: (p) => mesh(String(p.campaignId), p.at as string | undefined),
     getRegionTimeline: (p) => timeline(String(p.regionId), String(p.from), String(p.to), p.resolution as api.Resolution | undefined),
     getSamplePath: (p) => {

@@ -101,6 +101,7 @@ describe('api module', () => {
         'getRegionReportDraft',
         'getRegionTimeline',
         'getSamplePath',
+        'getAsnAnnouncements',
         'listAsns',
         'listCampaigns',
         'listIncidents',
@@ -333,6 +334,47 @@ describe('contract tests: every read route against a fixture-seeded D1', () => {
     const bad = await h.get(`/api/asns${q({ campaignId: h.ids.campaignId, asns: 'x' })}`);
     expect(bad.status).toBe(400);
     conforms(spec('listAsns'), 400, bad.body);
+  });
+
+  it('campaign ASN announcements', async () => {
+    const h = await harness();
+    const url = `/api/asn-announcements${q({ campaignId: h.ids.campaignId })}`;
+    const empty = await check(h, 'getAsnAnnouncements', url);
+    expect(empty.announcingCount).toBe(0);
+    expect(empty.latestFirstSeenAt).toBeNull();
+    expect(empty.items).toHaveLength(3);
+    expect(empty.items.every((i: { status: string; prefixes: unknown[] }) => i.status === 'not_seen' && i.prefixes.length === 0)).toBe(true);
+    // Sorted by window start when none is seen.
+    const starts = empty.items.map((i: { window: { start: string } }) => i.window.start);
+    expect(starts).toEqual([...starts].sort());
+
+    const regions = await h.ctx.repos.regions.listByCampaign(h.ids.campaignId);
+    const [a, b] = [regions[0]!, regions[1]!];
+    const rec = (prefix: string, at: string, seen: { asn: number; peerShare: number | null }[]) => h.ctx.repos.asnSightings.recordPoll({ prefix, regionId: a.id, polledAt: at, seen });
+    await rec('192.0.2.0/24', '2027-01-09T17:01:00Z', [{ asn: a.asn, peerShare: 0.5 }]);
+    await rec('198.51.100.0/24', '2027-01-09T17:02:00Z', [{ asn: a.asn, peerShare: null }, { asn: b.asn, peerShare: null }]);
+    await rec('198.51.100.0/24', '2027-01-09T17:03:00Z', [{ asn: a.asn, peerShare: null }]);
+    await rec('203.0.113.0/24', '2027-01-09T17:04:00Z', [{ asn: 64999, peerShare: 1 }]); // not a region ASN
+    h.db.reset();
+    const body = await check(h, 'getAsnAnnouncements', url);
+    expect(h.db.count).toBeLessThanOrEqual(4);
+    expect(body.announcingCount).toBe(1);
+    expect(body.latestFirstSeenAt).toBe('2027-01-09T17:02:00Z');
+    expect(body.items.map((i: { asn: number; status: string }) => [i.asn, i.status]).slice(0, 2)).toEqual([
+      [a.asn, 'announcing'],
+      [b.asn, 'withdrawn'],
+    ]);
+    expect(body.items[0]).toMatchObject({ regionId: a.id, regionName: a.name, firstSeenAt: '2027-01-09T17:01:00Z', lastSeenAt: '2027-01-09T17:03:00Z' });
+    expect(body.items[0].prefixes.map((p: { prefix: string; asOrigin: boolean }) => [p.prefix, p.asOrigin])).toEqual([
+      ['198.51.100.0/24', false],
+      ['192.0.2.0/24', true],
+    ]);
+    expect(body.items[1].prefixes[0]).toMatchObject({ prefix: '198.51.100.0/24', goneAt: '2027-01-09T17:03:00Z' });
+
+    const missing = await h.get(`/api/asn-announcements${q({ campaignId: 'nope' })}`);
+    expect(missing.status).toBe(404);
+    conforms(spec('getAsnAnnouncements'), 404, missing.body);
+    expect((await h.get('/api/asn-announcements')).status).toBe(400);
   });
 
   it('covered every read route', () => {

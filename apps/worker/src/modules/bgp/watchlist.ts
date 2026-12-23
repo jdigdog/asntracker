@@ -8,7 +8,7 @@ import {
   type WatchedPrefix,
 } from '@routemon/contracts';
 import { isAddress, within } from './cidr';
-import { chooseRegion } from './regions';
+import { chooseRegion, regionByAsn } from './regions';
 
 /**
  * The watch list: every published range of a campaign, plus the announced more-specific
@@ -132,5 +132,97 @@ export async function refreshWatchList(
     report.deactivated += await ctx.repos.watchedPrefixes.deactivateMissing(campaign.id, range, discovered, at);
   }
   ctx.log.info('bgp: watch list refreshed', { campaignId: campaign.id, ...report, failed: report.failed.length });
+  return report;
+}
+
+/* ---------- origin scan: prefixes the campaign ASNs announce anywhere ---------- */
+
+/**
+ * The region ASNs to scan on this tick: `perTick` of them, rotating through every enabled
+ * region's ASN one baseline period at a time, so each is scanned once every
+ * ceil(n / perTick) baseline periods.
+ */
+export function originScanAsns(regions: readonly Pick<Region, 'asn' | 'enabled'>[], tick: Date, perTick: number, baselineMinutes: number): number[] {
+  const asns = [...new Set(regions.filter((r) => r.enabled).map((r) => r.asn))].sort((a, b) => a - b);
+  if (perTick <= 0 || asns.length === 0) return [];
+  const round = Math.floor(tick.getTime() / 60_000 / Math.max(1, baselineMinutes));
+  const start = (round * perTick) % asns.length;
+  return Array.from({ length: Math.min(perTick, asns.length) }, (_, i) => asns[(start + i) % asns.length]!);
+}
+
+export interface OriginScanReport {
+  asns: number[];
+  added: number;
+  deactivated: number;
+  failed: { asn: number; error: string }[];
+  rateLimitedUntil: string | null;
+  calls: number;
+}
+
+/**
+ * Looks up the prefixes each given campaign ASN originates and watches any that the published
+ * ranges do not already cover, so an announcement outside those ranges is polled (and shows on
+ * the announcements view) too. These rows are 'discovered' with themselves as parent range;
+ * one the ASN no longer originates is deactivated, never deleted. A failed lookup changes
+ * nothing for that ASN.
+ */
+export async function scanOrigins(
+  ctx: ModuleContext,
+  campaign: Campaign,
+  regions: readonly Region[],
+  existing: readonly WatchedPrefix[],
+  asns: readonly number[],
+  now: Date,
+): Promise<OriginScanReport> {
+  const provider = ctx.providers.bgpPoll;
+  const report: OriginScanReport = { asns: [...asns], added: 0, deactivated: 0, failed: [], rateLimitedUntil: null, calls: 0 };
+  if (!provider?.prefixesOriginatedBy || asns.length === 0) return report;
+
+  const at = now.toISOString();
+  const byPrefix = new Map(existing.map((w) => [w.prefix, w]));
+  const published = new Set(campaign.publishedRanges.map((r) => r.prefix));
+  /** Watched under a published range already: polled there, nothing to add. */
+  const coveredElsewhere = (w: WatchedPrefix | undefined) => !!w && w.active && (w.origin === 'published' || w.parentRange !== w.prefix);
+
+  for (const asn of asns) {
+    let announced: string[];
+    try {
+      report.calls += 1;
+      announced = await provider.prefixesOriginatedBy(asn);
+    } catch (e) {
+      if (e instanceof RateLimitedError) {
+        report.rateLimitedUntil = e.retryAt ?? new Date(now.getTime() + 2 * 60_000).toISOString();
+        break;
+      }
+      report.failed.push({ asn, error: String(e) });
+      ctx.log.warn('bgp: origin scan failed', { asn, error: String(e) });
+      continue;
+    }
+    const region = regionByAsn([asn], regions);
+    const found = announced.filter((p) => !published.has(p) && !coveredElsewhere(byPrefix.get(p))).slice(0, MAX_DISCOVERED_PER_RANGE);
+    if (announced.length > found.length) ctx.log.info('bgp: origin scan prefixes already watched or over the cap', { asn, announced: announced.length, kept: found.length });
+    for (const prefix of found) {
+      const prev = byPrefix.get(prefix);
+      if (!prev || !prev.active) ctx.log.info('bgp: origin scan found a prefix', { asn, prefix, regionId: region.regionId });
+      if (!prev || !prev.active) report.added += 1;
+      await ctx.repos.watchedPrefixes.upsert({
+        campaignId: campaign.id,
+        prefix,
+        parentRange: prefix,
+        regionId: prev?.regionId ?? region.regionId,
+        origin: 'discovered',
+        firstSeenAt: prev?.firstSeenAt ?? at,
+        lastSeenAt: at,
+        active: true,
+      });
+    }
+    // Rows this scan added earlier for the same region that the ASN no longer originates.
+    const kept = new Set(found);
+    const stale = existing.filter(
+      (w) => w.active && w.origin === 'discovered' && w.parentRange === w.prefix && w.regionId !== null && w.regionId === region.regionId && !kept.has(w.prefix),
+    );
+    for (const w of stale) report.deactivated += await ctx.repos.watchedPrefixes.deactivateMissing(campaign.id, w.prefix, [], at);
+  }
+  if (report.calls > 0) ctx.log.info('bgp: origin scan', { campaignId: campaign.id, ...report, failed: report.failed.length });
   return report;
 }

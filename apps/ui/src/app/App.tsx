@@ -7,12 +7,13 @@ import { createAsnDirectory } from '../lib/asnDirectory';
 import { HOUR, toIso } from '../lib/time';
 import { applyTheme, preferredTheme, storeTheme } from '../theme/apply';
 import { THEMES, type ThemeName } from '../theme/tokens';
+import { useAnnouncements } from './announcements';
 import { AppContext, useApp, type AppState } from './context';
 import { createMeshCache } from './meshCache';
 import { SIGN_IN_PATH, href, navigate, useRoute, type Query } from './router';
 import { slots } from './slots';
 import { TimeRangeControl } from './TimeRangeControl';
-import { loadAdmin, loadDrill, loadIncident, loadIncidents, loadMesh, loadReport, loadTimeline } from './views';
+import { loadAdmin, loadAnnouncements, loadDrill, loadIncident, loadIncidents, loadMesh, loadReport, loadTimeline } from './views';
 
 const CAMPAIGN_KEY = 'routemon.campaign';
 
@@ -48,6 +49,7 @@ export function App() {
   const campaigns = boot.data?.campaigns ?? [];
   const wanted = route.query.campaign ?? localStorage.getItem(CAMPAIGN_KEY) ?? undefined;
   const campaign = campaigns.find((c) => c.id === wanted) ?? campaigns[0];
+  const announcements = useAnnouncements(campaign?.id);
 
   useEffect(() => {
     if (!campaign) return;
@@ -120,12 +122,14 @@ export function App() {
     setRange: (r) => navigate(route.path, { ...route.query, from: r.from, to: r.to }),
     mesh,
     asnDirectory,
+    announcements,
   };
 
   const section = route.segments[0] ?? 'mesh';
   const nav: { id: string; label: string; path: string }[] = [
     { id: 'mesh', label: 'Mesh', path: '/mesh' },
     { id: 'timeline', label: 'Region timeline', path: '/timeline' },
+    { id: 'announcements', label: 'ASN announcements', path: '/announcements' },
     { id: 'drill', label: 'Hop drill-down', path: '/drill' },
     { id: 'incidents', label: 'Incidents', path: '/incidents' },
     { id: 'report', label: 'Report', path: '/report' },
@@ -151,6 +155,7 @@ export function App() {
               <li key={n.id}>
                 <a href={state.link(n.path)} aria-current={section === n.id ? 'page' : undefined}>
                   {n.label}
+                  {n.id === 'announcements' && <AnnouncementFlag />}
                 </a>
               </li>
             ))}
@@ -181,7 +186,7 @@ export function App() {
           )}
         </div>
       </header>
-      {section !== 'admin' && <TimeRangeControl />}
+      {section !== 'admin' && section !== 'announcements' && <TimeRangeControl />}
       <div class={`shell-body${Ask ? ' with-ask' : ''}`}>
         <main id="main" tabIndex={-1} class="shell-main">
           <Outlet section={section} />
@@ -204,6 +209,8 @@ function Outlet({ section }: { section: string }) {
       return <LazyView load={loadTimeline} props={{}} />;
     case 'drill':
       return <LazyView load={loadDrill} props={{}} />;
+    case 'announcements':
+      return <LazyView load={loadAnnouncements} props={{}} />;
     case 'incidents':
       return route.segments[1] ? <LazyView load={loadIncident} props={{}} /> : <LazyView load={loadIncidents} props={{}} />;
     case 'report':
@@ -225,4 +232,20 @@ function Outlet({ section }: { section: string }) {
         </ViewState>
       );
   }
+}
+
+/** The alert flag on the announcements tab: shown while any region ASN is announced. */
+function AnnouncementFlag() {
+  const { announcements } = useApp();
+  if (!announcements.alert || !announcements.data) return null;
+  const n = announcements.data.announcingCount;
+  const text = `${n} new ASN${n === 1 ? '' : 's'} announced${announcements.unseen ? ', new since you last looked' : ''}`;
+  return (
+    <span class={`nav-flag${announcements.unseen ? ' nav-flag-new' : ''}`} title={text} data-testid="announcement-flag">
+      <span aria-hidden="true">
+        {'\u2691'} {n}
+      </span>
+      <span class="visually-hidden">: {text}</span>
+    </span>
+  );
 }

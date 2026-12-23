@@ -114,6 +114,25 @@ describe('radar prefixes within a range', () => {
   });
 });
 
+describe('radar prefixes by origin', () => {
+  it('asks pfx2as by origin and keeps only that origin', async () => {
+    const body = {
+      success: true,
+      result: { prefix_origins: [{ prefix: '198.51.100.0/24', origin: 64500 }, { prefix: '192.0.2.0/24', origin: 64500 }, { prefix: '203.0.113.0/24', origin: 64496 }, { prefix: 'junk', origin: 64500 }] },
+    };
+    const { fetch, calls } = stubFetch(200, body);
+    expect(await provider(fetch).prefixesOriginatedBy(64500)).toEqual(['192.0.2.0/24', '198.51.100.0/24']);
+    const url = new URL(calls[0]!.url);
+    expect(url.pathname).toBe('/client/v4/radar/bgp/routes/pfx2as');
+    expect(url.searchParams.get('origin')).toBe('64500');
+    expect(url.searchParams.get('prefix')).toBeNull();
+  });
+
+  it('an empty answer is no prefixes', async () => {
+    expect(await provider(stubFetch(200, { success: true, result: { prefix_origins: [] } }).fetch).prefixesOriginatedBy(64500)).toEqual([]);
+  });
+});
+
 describe('radar errors', () => {
   it('429 raises RateLimitedError with Retry-After applied to now', async () => {
     const err = await provider(stubFetch(429, { success: false, errors: [{ message: 'slow down' }] }, { 'retry-after': '30' }).fetch)

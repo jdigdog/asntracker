@@ -88,3 +88,37 @@ export const CoverageGap = z
   })
   .meta({ id: 'CoverageGap' });
 export type CoverageGap = z.infer<typeof CoverageGap>;
+
+/**
+ * One campaign ASN seen on one prefix by the route poller, kept up to date on every stored poll
+ * (contracts 1.9.0). `goneAt` is set by the first stored poll of the prefix that no longer shows
+ * the ASN in any AS_PATH and cleared when it shows it again.
+ */
+export const AsnSighting = z
+  .object({
+    asn: Asn,
+    prefix: Cidr,
+    /** Region of the prefix at the latest sighting; null when unassigned. */
+    regionId: Id.nullable(),
+    firstSeenAt: IsoTimestamp,
+    lastSeenAt: IsoTimestamp,
+    /** True when the ASN was an origin of the prefix at the latest sighting. */
+    asOrigin: z.boolean(),
+    /** True when the ASN was an origin of the prefix at any sighting. */
+    everAsOrigin: z.boolean(),
+    /** Share of peers seeing the ASN as origin at the latest sighting; null when not an origin. */
+    peerShare: z.number().min(0).max(1).nullable(),
+    /** When a poll first stopped seeing the ASN on this prefix; null while it is still seen. */
+    goneAt: IsoTimestamp.nullable(),
+  })
+  .meta({ id: 'AsnSighting' });
+export type AsnSighting = z.infer<typeof AsnSighting>;
+
+/** What one stored poll of a prefix saw, for AsnSightingRepository.recordPoll. */
+export interface AsnSightingPoll {
+  prefix: string;
+  regionId: string | null;
+  polledAt: string;
+  /** Campaign ASNs seen at any AS_PATH position, with their origin share when they are an origin. */
+  seen: { asn: number; peerShare: number | null }[];
+}

@@ -3,6 +3,7 @@ import { createContext } from 'preact';
 import { useContext } from 'preact/hooks';
 import type { AsnDirectory } from '../lib/asnDirectory';
 import type { Theme, ThemeName } from '../theme/tokens';
+import type { AnnouncementsState } from './announcements';
 import type { MeshCache } from './meshCache';
 import type { Query, Route } from './router';
 
@@ -29,6 +30,8 @@ export interface AppState {
   mesh: MeshCache;
   /** ASN names and roles, cached per campaign for the session (see lib/asnDirectory.ts). */
   asnDirectory: AsnDirectory;
+  /** Announcements of the region ASNs, polled by the shell for the tab flag. */
+  announcements: AnnouncementsState;
 }
 
 export const AppContext = createContext<AppState | null>(null);

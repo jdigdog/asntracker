@@ -1147,3 +1147,74 @@ del.as-removed {
     break-before: page;
   }
 }
+
+/* ---------- ASN announcements ---------- */
+.nav-flag {
+  display: inline-flex;
+  align-items: center;
+  margin-left: 0.4rem;
+  padding: 0 0.4rem;
+  border-radius: 999px;
+  font-size: 0.8em;
+  font-weight: 700;
+  line-height: 1.5;
+  background: var(--state-unreachable-fill);
+  color: var(--state-unreachable-ink);
+  border: 1px solid var(--state-unreachable-ink);
+}
+.nav-flag-new {
+  outline: 2px solid var(--danger);
+  outline-offset: 1px;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .nav-flag-new {
+    animation: nav-flag-pulse 1.6s ease-in-out 3;
+  }
+}
+@keyframes nav-flag-pulse {
+  50% {
+    outline-offset: 4px;
+  }
+}
+.announcement-list {
+  list-style: none;
+  margin: 0 0 1.5rem;
+  padding: 0;
+  display: grid;
+  gap: 1rem;
+}
+.announcement-card {
+  border: 1px solid var(--border);
+  border-left: 4px solid var(--danger);
+  border-radius: 6px;
+  background: var(--surface);
+  padding: 0.75rem 1rem;
+}
+.announcement-card header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.75rem;
+}
+.announcement-card h3 {
+  margin: 0;
+}
+.announcement-prefixes {
+  margin-top: 0.5rem;
+}
+.announcement-prefixes caption {
+  text-align: left;
+}
+.announce-badge {
+  white-space: nowrap;
+  font-weight: 600;
+}
+.announce-announcing {
+  color: var(--danger);
+}
+.announce-withdrawn {
+  color: var(--text);
+}
+.announce-not_seen {
+  color: var(--text-muted);
+}

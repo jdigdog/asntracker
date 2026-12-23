@@ -1,5 +1,8 @@
 import type {
   Asn,
+  AsnSighting,
+  AsnSightingPoll,
+  AsnSightingRepository,
   BgpState,
   BgpStateInput,
   BgpStateRepository,
@@ -26,7 +29,7 @@ import {
   fromJson,
   keysetClause,
   num,
-
+  numNullable,
   placeholders,
   str,
   strNullable,
@@ -252,6 +255,67 @@ export class D1WatchedPrefixRepository implements WatchedPrefixRepository {
       .bind(at, campaignId, parentRange, ...seen)
       .run();
     return res.meta.changes ?? 0;
+  }
+}
+
+/* ---------- asn_sightings ---------- */
+
+const sightingRow = (r: Row): AsnSighting => ({
+  asn: num(r.asn),
+  prefix: str(r.prefix),
+  regionId: strNullable(r.region_id),
+  firstSeenAt: str(r.first_seen_at),
+  lastSeenAt: str(r.last_seen_at),
+  asOrigin: toBool(r.as_origin),
+  everAsOrigin: toBool(r.ever_as_origin),
+  peerShare: numNullable(r.peer_share),
+  goneAt: strNullable(r.gone_at),
+});
+
+/** Most ASNs one poll can report (every region ASN of a campaign fits). */
+const MAX_SEEN_PER_POLL = 200;
+
+export class D1AsnSightingRepository implements AsnSightingRepository {
+  constructor(private readonly db: SqlDatabase) {}
+
+  async recordPoll(poll: AsnSightingPoll) {
+    const seen = [...new Map(poll.seen.map((s) => [s.asn, s])).values()];
+    if (seen.length > MAX_SEEN_PER_POLL) throw new Error(`recordPoll: at most ${MAX_SEEN_PER_POLL} ASNs per poll`);
+    const at = poll.polledAt;
+    // A poll older than the row's latest sighting changes nothing (replays, out-of-order ticks).
+    const upserts = seen.map((s) =>
+      this.db
+        .prepare(
+          `INSERT INTO asn_sightings (asn, prefix, region_id, first_seen_at, last_seen_at, as_origin, ever_as_origin, peer_share, gone_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL)
+           ON CONFLICT (asn, prefix) DO UPDATE SET
+             region_id = excluded.region_id,
+             first_seen_at = MIN(asn_sightings.first_seen_at, excluded.first_seen_at),
+             last_seen_at = excluded.last_seen_at,
+             as_origin = excluded.as_origin,
+             ever_as_origin = MAX(asn_sightings.ever_as_origin, excluded.ever_as_origin),
+             peer_share = excluded.peer_share,
+             gone_at = NULL
+           WHERE excluded.last_seen_at >= asn_sightings.last_seen_at`,
+        )
+        .bind(s.asn, poll.prefix, poll.regionId, at, at, bit(s.peerShare !== null), bit(s.peerShare !== null), s.peerShare),
+    );
+    const keep = seen.length > 0 ? `AND asn NOT IN ${placeholders(seen.length)}` : '';
+    const gone = this.db
+      .prepare(`UPDATE asn_sightings SET gone_at = ? WHERE prefix = ? AND gone_at IS NULL AND last_seen_at < ? ${keep}`)
+      .bind(at, poll.prefix, at, ...seen.map((s) => s.asn));
+    await this.db.batch([...upserts, gone]);
+  }
+
+  async list(asns: Asn[], limit: number) {
+    const wanted = [...new Set(asns)];
+    if (wanted.length === 0) return [];
+    if (wanted.length > MAX_SEEN_PER_POLL) throw new Error(`list: at most ${MAX_SEEN_PER_POLL} ASNs`);
+    const { results } = await this.db
+      .prepare(`SELECT * FROM asn_sightings WHERE asn IN ${placeholders(wanted.length)} ORDER BY last_seen_at DESC, asn, prefix LIMIT ?`)
+      .bind(...wanted, Math.max(1, Math.min(5000, Math.floor(limit))))
+      .all<Row>();
+    return results.map(sightingRow);
   }
 }
 

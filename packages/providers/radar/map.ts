@@ -189,6 +189,14 @@ export function cidrWithin(inner: string, outer: string): boolean {
 }
 
 /** Announced prefixes equal to or more specific than `range`, de-duplicated and sorted. */
+/** Prefixes whose origin is the ASN, sorted. Rows with another origin are dropped defensively. */
+export function mapOriginatedBy(result: RadarPfx2AsResult | undefined, asn: Asn): string[] {
+  const rows = Array.isArray(result?.prefix_origins) ? (result!.prefix_origins as RadarPrefixOrigin[]) : [];
+  const out = new Set<string>();
+  for (const r of rows) if (typeof r.prefix === 'string' && r.prefix.includes('/') && asAsn(r.origin) === asn) out.add(r.prefix);
+  return [...out].sort();
+}
+
 export function mapPrefixesWithin(result: RadarPfx2AsResult | undefined, range: string): string[] {
   const rows = Array.isArray(result?.prefix_origins) ? (result!.prefix_origins as RadarPrefixOrigin[]) : [];
   const out = new Set<string>();

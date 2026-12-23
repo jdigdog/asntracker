@@ -87,6 +87,13 @@ export const SettingsSchema = z
      * and enrichment need.
      */
     'api.asn_names.lookups_per_5min': positiveInt.default(60),
+    // 1.9.0: announcements of the campaign ASNs.
+    /**
+     * Campaign ASNs whose originated prefixes are looked up per baseline poll tick (rotating
+     * through every region ASN), so a prefix a new ASN announces outside the published ranges is
+     * added to the watch list. 0 turns the scan off.
+     */
+    'bgp.origin_scan.asns_per_tick': z.number().int().min(0).default(2),
   })
   .meta({ id: 'Settings' });
 export type Settings = z.infer<typeof SettingsSchema>;

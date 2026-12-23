@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { asHash, examples, ipHash, type Event, type Hop, type Repositories, type SampleInput } from '@routemon/contracts';
-import { createTestDb } from '@routemon/contracts/testing';
+import { createTestDb, migrationFiles } from '@routemon/contracts/testing';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { MAX_UPDATE_BATCH, createRepositories, createSettingsReader, loadSeed } from '../src/index';
 
@@ -338,5 +338,62 @@ describe('lookup quotas', () => {
     expect(await q.take('k', W1, 1, 5, W1)).toBe(1);
     // The old window was deleted, so it starts over if asked again.
     expect(await q.take('k', OLD, 5, 5, '2027-01-01T00:00:00.000Z')).toBe(5);
+  });
+});
+
+describe('asn sightings', () => {
+  const P = '192.0.2.0/24';
+  const t = (m: number) => `2027-01-09T17:${String(m).padStart(2, '0')}:00Z`;
+
+  it('records polls, marks a sighting gone when a poll stops seeing it, and clears it when seen again', async () => {
+    const s = repos.asnSightings;
+    await s.recordPoll({ prefix: P, regionId, polledAt: t(1), seen: [{ asn: 64500, peerShare: null }] });
+    await s.recordPoll({ prefix: P, regionId, polledAt: t(2), seen: [{ asn: 64500, peerShare: 0.75 }, { asn: 64501, peerShare: null }] });
+    let rows = await s.list([64500, 64501, 64502], 100);
+    expect(rows.map((r) => [r.asn, r.firstSeenAt, r.lastSeenAt, r.asOrigin, r.everAsOrigin, r.peerShare, r.goneAt])).toEqual([
+      [64500, t(1), t(2), true, true, 0.75, null],
+      [64501, t(2), t(2), false, false, null, null],
+    ]);
+
+    await s.recordPoll({ prefix: P, regionId, polledAt: t(3), seen: [{ asn: 64501, peerShare: null }] });
+    rows = await s.list([64500], 100);
+    expect(rows[0]).toMatchObject({ asn: 64500, lastSeenAt: t(2), goneAt: t(3), asOrigin: true, everAsOrigin: true });
+
+    // A later "gone" poll keeps the first goneAt; an out-of-order older poll changes nothing.
+    await s.recordPoll({ prefix: P, regionId, polledAt: t(4), seen: [] });
+    await s.recordPoll({ prefix: P, regionId, polledAt: t(0), seen: [{ asn: 64500, peerShare: 1 }] });
+    rows = await s.list([64500, 64501], 100);
+    expect(rows.find((r) => r.asn === 64500)).toMatchObject({ goneAt: t(3), firstSeenAt: t(1), lastSeenAt: t(2) });
+    expect(rows.find((r) => r.asn === 64501)).toMatchObject({ goneAt: t(4) });
+
+    await s.recordPoll({ prefix: P, regionId, polledAt: t(5), seen: [{ asn: 64500, peerShare: null }] });
+    expect((await s.list([64500], 100))[0]).toMatchObject({ lastSeenAt: t(5), goneAt: null, asOrigin: false, everAsOrigin: true, peerShare: null });
+    // Other prefixes are untouched.
+    await s.recordPoll({ prefix: '198.51.100.0/24', regionId: null, polledAt: t(6), seen: [] });
+    expect((await s.list([64500], 100))[0]!.goneAt).toBeNull();
+    expect(await s.list([], 100)).toEqual([]);
+  });
+});
+
+describe('migration 0005', () => {
+  it('backfills sightings from stored polls', async () => {
+    const db = createTestDb({ migrate: false });
+    const files = migrationFiles();
+    for (const m of files.filter((f) => f.name < '0005')) db.exec(m.sql);
+    const insert = (prefix: string, at: string, origins: unknown, seen: number[]) =>
+      db.sqlite
+        .prepare(
+          `INSERT INTO bgp_state (prefix, region_id, polled_at, origins, distinct_path_count, peer_count, collector_count, campaign_asn_present, campaign_asns_seen)
+           VALUES (?, NULL, ?, ?, 1, 1, 1, ?, ?)`,
+        )
+        .run(prefix, at, JSON.stringify(origins), seen.length > 0 ? 1 : 0, JSON.stringify(seen));
+    insert('192.0.2.0/24', '2027-01-09T17:01:00Z', [{ asn: 64496, peerShare: 1 }], [64500]);
+    insert('192.0.2.0/24', '2027-01-09T17:02:00Z', [{ asn: 64500, peerShare: 1 }], [64500]);
+    insert('198.51.100.0/24', '2027-01-09T17:03:00Z', [{ asn: 64496, peerShare: 1 }], []);
+    for (const m of files.filter((f) => f.name >= '0005')) db.exec(m.sql);
+    const rows = await createRepositories(db).asnSightings.list([64500], 10);
+    expect(rows).toEqual([
+      { asn: 64500, prefix: '192.0.2.0/24', regionId: null, firstSeenAt: '2027-01-09T17:01:00Z', lastSeenAt: '2027-01-09T17:02:00Z', asOrigin: false, everAsOrigin: true, peerShare: null, goneAt: null },
+    ]);
   });
 });
