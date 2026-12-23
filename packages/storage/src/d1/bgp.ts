@@ -290,7 +290,8 @@ export class D1AsnSightingRepository implements AsnSightingRepository {
     if (seen.length > MAX_SEEN_PER_POLL) throw new Error(`recordPoll: at most ${MAX_SEEN_PER_POLL} ASNs per poll`);
     const at = canonical(poll.polledAt);
     // A poll older than the row's latest sighting only lowers first_seen_at (replays,
-    // out-of-order ticks); it never reopens a sighting a later poll closed.
+    // out-of-order ticks). A poll between the last sighting and gone_at does not reopen it; the
+    // poller records polls in order, so a replay later than gone_at is not expected.
     const upserts = seen.map((s) =>
       this.db
         .prepare(
@@ -299,7 +300,7 @@ export class D1AsnSightingRepository implements AsnSightingRepository {
            ON CONFLICT (asn, prefix) DO UPDATE SET
              first_seen_at = MIN(asn_sightings.first_seen_at, excluded.first_seen_at),
              live_since = CASE
-               WHEN excluded.last_seen_at < asn_sightings.last_seen_at THEN MIN(asn_sightings.live_since, excluded.live_since)
+               WHEN excluded.last_seen_at < asn_sightings.last_seen_at THEN asn_sightings.live_since
                WHEN asn_sightings.gone_at IS NOT NULL AND excluded.last_seen_at >= asn_sightings.gone_at THEN excluded.live_since
                ELSE asn_sightings.live_since END,
              region_id = CASE WHEN excluded.last_seen_at >= asn_sightings.last_seen_at THEN excluded.region_id ELSE asn_sightings.region_id END,
@@ -321,7 +322,7 @@ export class D1AsnSightingRepository implements AsnSightingRepository {
   async list(asns: Asn[], limit: number) {
     const wanted = [...new Set(asns)];
     if (wanted.length === 0) return [];
-    if (wanted.length > MAX_SEEN_PER_POLL) throw new Error(`list: at most ${MAX_SEEN_PER_POLL} ASNs`); // + 1 for LIMIT
+    if (wanted.length > MAX_SEEN_PER_POLL) throw new Error(`list: at most ${MAX_SEEN_PER_POLL} ASNs`); // 90 ASNs + LIMIT = 91 binds
     const { results } = await this.db
       .prepare(`SELECT * FROM asn_sightings WHERE asn IN ${placeholders(wanted.length)} ORDER BY last_seen_at DESC, asn, prefix LIMIT ?`)
       .bind(...wanted, Math.max(1, Math.min(5000, Math.floor(limit))))

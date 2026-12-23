@@ -363,7 +363,7 @@ describe('asn sightings', () => {
     await s.recordPoll({ prefix: P, regionId, polledAt: t(4), seen: [] });
     await s.recordPoll({ prefix: P, regionId, polledAt: t(0), seen: [{ asn: 64500, peerShare: 1 }] });
     rows = await s.list([64500, 64501], 100);
-    expect(rows.find((r) => r.asn === 64500)).toMatchObject({ goneAt: t(3), firstSeenAt: t(0), liveSince: t(0), lastSeenAt: t(2), peerShare: 0.75 });
+    expect(rows.find((r) => r.asn === 64500)).toMatchObject({ goneAt: t(3), firstSeenAt: t(0), liveSince: t(1), lastSeenAt: t(2), peerShare: 0.75 });
     expect(rows.find((r) => r.asn === 64501)).toMatchObject({ goneAt: t(4) });
 
     await s.recordPoll({ prefix: P, regionId, polledAt: t(5), seen: [{ asn: 64500, peerShare: null }] });

@@ -166,8 +166,8 @@ export const isOriginScanRow = (w: Pick<WatchedPrefix, 'origin' | 'parentRange' 
  * Looks up the prefixes each given campaign ASN originates and watches any outside the
  * published ranges (up to `maxPerAsn` per ASN), so an announcement there is polled (and shows
  * on the announcements view) too. These rows are 'discovered' with themselves as parent range.
- * A scan row that no scan of this tick found, and whose latest poll shows no region ASN, is
- * deactivated, never deleted. A failed lookup changes nothing for that ASN.
+ * A scan row that no scan of this tick found, with no open sighting of a region ASN and
+ * watched for over two baseline periods, is deactivated, never deleted. A failed lookup changes nothing for that ASN.
  */
 export async function scanOrigins(
   ctx: ModuleContext,
@@ -177,6 +177,7 @@ export async function scanOrigins(
   asns: readonly number[],
   now: Date,
   maxPerAsn: number,
+  baselineMinutes: number,
 ): Promise<OriginScanReport> {
   const provider = ctx.providers.bgpPoll;
   const report: OriginScanReport = { asns: [...asns], added: 0, deactivated: 0, failed: [], rateLimitedUntil: null, calls: 0 };
@@ -228,13 +229,15 @@ export async function scanOrigins(
       });
     }
   }
-  // Scan rows nobody originates any more: not found by this tick's scans, and their latest poll
-  // shows no region ASN (a row not polled yet is kept). Only after at least one scan answered.
-  if (scanned.length > 0) {
-    for (const w of existing) {
-      if (!w.active || !isOriginScanRow(w) || foundThisTick.has(w.prefix)) continue;
-      const latest = await ctx.repos.bgpStates.latest(w.prefix);
-      if (!latest || latest.campaignAsnsSeen.some((a) => campaignAsns.has(a))) continue;
+  // Scan rows nobody originates any more: not found by this tick's scans, no open sighting of a
+  // region ASN (one query for all of them), and watched long enough to have been polled.
+  // Only after at least one scan answered.
+  const candidates = scanned.length > 0 ? existing.filter((w) => w.active && isOriginScanRow(w) && !foundThisTick.has(w.prefix)) : [];
+  if (candidates.length > 0) {
+    const open = new Set((await ctx.repos.asnSightings.list([...campaignAsns], 2000)).filter((s) => s.goneAt === null).map((s) => s.prefix));
+    const polledBy = now.getTime() - 2 * baselineMinutes * 60_000;
+    for (const w of candidates) {
+      if (open.has(w.prefix) || Date.parse(w.firstSeenAt) > polledBy) continue;
       report.deactivated += await ctx.repos.watchedPrefixes.deactivateMissing(campaign.id, w.prefix, [], at);
     }
   }

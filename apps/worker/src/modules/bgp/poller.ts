@@ -197,7 +197,7 @@ export async function pollCampaign(ctx: ModuleContext, campaign: Campaign, tick:
   // Prefixes the region ASNs originate outside the published ranges, a few ASNs per baseline tick.
   const scanAsns = baselineTick && !rateLimitedAt ? originScanAsns(regions, tick, settings['bgp.origin_scan.asns_per_tick'], pollPeriod('baseline', settings)) : [];
   if (scanAsns.length > 0 && provider.prefixesOriginatedBy) {
-    const r = await scanOrigins(ctx, campaign, regions, watched, scanAsns, tick, settings['bgp.origin_scan.max_prefixes_per_asn']);
+    const r = await scanOrigins(ctx, campaign, regions, watched, scanAsns, tick, settings['bgp.origin_scan.max_prefixes_per_asn'], pollPeriod('baseline', settings));
     report.providerCalls += r.calls;
     report.originScan = r.asns;
     rateLimitedAt = r.rateLimitedUntil;
