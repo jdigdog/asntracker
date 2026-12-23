@@ -101,6 +101,8 @@ export const AsnSighting = z
     /** Region of the prefix at the latest sighting; null when unassigned. */
     regionId: Id.nullable(),
     firstSeenAt: IsoTimestamp,
+    /** Start of the current run of sightings: firstSeenAt, or the poll that saw it again after goneAt. */
+    liveSince: IsoTimestamp,
     lastSeenAt: IsoTimestamp,
     /** True when the ASN was an origin of the prefix at the latest sighting. */
     asOrigin: z.boolean(),
@@ -119,6 +121,6 @@ export interface AsnSightingPoll {
   prefix: string;
   regionId: string | null;
   polledAt: string;
-  /** Campaign ASNs seen at any AS_PATH position, with their origin share when they are an origin. */
+  /** Campaign ASNs seen at any AS_PATH position, with their origin share when they are an origin. At most 90. */
   seen: { asn: number; peerShare: number | null }[];
 }

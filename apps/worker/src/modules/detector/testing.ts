@@ -49,6 +49,7 @@ export const TEST_SETTINGS: Settings = {
   'detect.baseline.min_enriched_samples': 48,
   'api.asn_names.lookups_per_5min': 60,
   'bgp.origin_scan.asns_per_tick': 2,
+  'bgp.origin_scan.max_prefixes_per_asn': 16,
 };
 
 export const SOURCE = 'test:src:metro-a';

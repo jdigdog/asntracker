@@ -283,7 +283,8 @@ export function createMockServer(data: MockData, opts: MockServerOptions = {}): 
     const campaign = campaignOr404(campaignId);
     const regions = data.regions.filter((r) => r.campaignId === campaign.id && r.enabled);
     const wanted = new Set(regions.map((r) => r.asn));
-    type Row = api.AsnAnnouncement['prefixes'][number] & { asn: number };
+    type Row = Omit<api.AsnAnnouncement['prefixes'][number], 'watched'> & { asn: number };
+    const watched = new Set([...data.watchedPrefixes.filter((w) => w.campaignId === campaign.id).map((w) => w.prefix), ...campaign.publishedRanges.map((p) => p.prefix)]);
     const rows = new Map<string, Row>();
     const states = data.bgpStates.filter((s) => Date.parse(s.polledAt) <= Date.parse(data.now)).sort((a, b) => a.polledAt.localeCompare(b.polledAt) || a.id - b.id);
     for (const s of states) {
@@ -294,18 +295,20 @@ export function createMockServer(data: MockData, opts: MockServerOptions = {}): 
         const prev = rows.get(key);
         const peerShare = share.get(asn) ?? null;
         rows.set(key, {
-          asn, prefix: s.prefix, regionId: s.regionId, firstSeenAt: prev?.firstSeenAt ?? s.polledAt, lastSeenAt: s.polledAt,
+          asn, prefix: s.prefix, regionId: s.regionId, firstSeenAt: prev?.firstSeenAt ?? s.polledAt,
+          liveSince: prev && prev.goneAt === null ? prev.liveSince : s.polledAt, lastSeenAt: s.polledAt,
           asOrigin: peerShare !== null, everAsOrigin: (prev?.everAsOrigin ?? false) || peerShare !== null, peerShare, goneAt: null,
         });
       }
       for (const r of rows.values()) if (r.prefix === s.prefix && !seen.has(r.asn) && r.goneAt === null) r.goneAt = s.polledAt;
     }
     const items: api.AsnAnnouncement[] = regions.map((g) => {
-      const seen = [...rows.values()].filter((r) => r.asn === g.asn);
-      const sorted = [...seen].sort((a, b) => Number(a.goneAt !== null) - Number(b.goneAt !== null) || b.lastSeenAt.localeCompare(a.lastSeenAt));
+      const seen = [...rows.values()].filter((r) => r.asn === g.asn).map((r) => ({ ...r, watched: watched.has(r.prefix) }));
+      const live = (r: (typeof seen)[number]) => r.goneAt === null && r.watched;
+      const sorted = [...seen].sort((a, b) => Number(!live(a)) - Number(!live(b)) || b.lastSeenAt.localeCompare(a.lastSeenAt));
       return {
         asn: g.asn, regionId: g.id, regionName: g.name, window: { start: g.windowStart, end: g.windowEnd },
-        status: seen.some((r) => r.goneAt === null) ? 'announcing' : seen.length > 0 ? 'withdrawn' : 'not_seen',
+        status: seen.some(live) ? 'announcing' : seen.length > 0 ? 'withdrawn' : 'not_seen',
         firstSeenAt: seen.map((r) => r.firstSeenAt).sort()[0] ?? null,
         lastSeenAt: seen.map((r) => r.lastSeenAt).sort().at(-1) ?? null,
         prefixes: sorted.map(({ asn: _asn, ...rest }) => rest),
@@ -314,7 +317,7 @@ export function createMockServer(data: MockData, opts: MockServerOptions = {}): 
     const rank = { announcing: 0, withdrawn: 1, not_seen: 2 } as const;
     items.sort((a, b) => rank[a.status] - rank[b.status] || a.window.start.localeCompare(b.window.start) || a.asn - b.asn);
     const announcing = items.filter((i) => i.status === 'announcing');
-    const firsts = announcing.flatMap((i) => i.prefixes.filter((p) => p.goneAt === null).map((p) => p.firstSeenAt)).sort();
+    const firsts = announcing.flatMap((i) => i.prefixes.filter((p) => p.goneAt === null && p.watched).map((p) => p.liveSince)).sort();
     return { campaignId: campaign.id, at: data.now, announcingCount: announcing.length, latestFirstSeenAt: firsts.at(-1) ?? null, items, truncated: false };
   }
 

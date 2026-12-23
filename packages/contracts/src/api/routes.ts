@@ -142,7 +142,7 @@ export const ROUTES: RouteSpec[] = [
   },
   {
     method: 'get', path: '/api/asn-announcements', operationId: 'getAsnAnnouncements',
-    summary: 'Where each region ASN of the campaign is announced now and has been, from the route poller.', admin: false,
+    summary: 'Where each region ASN of the campaign is announced now and has been, from the route poller. A sighting counts as announced only while its prefix is on the active watch list.', admin: false,
     params: [query('campaignId', 'Campaign id.', Id, true)],
     responses: {
       200: ok('One entry per enabled region, announcing first.', S.AsnAnnouncementsResponse, {
@@ -164,11 +164,13 @@ export const ROUTES: RouteSpec[] = [
                 prefix: '192.0.2.0/24',
                 regionId: ex.exampleRegion.id,
                 firstSeenAt: '2027-01-09T17:03:00Z',
+                liveSince: '2027-01-09T17:03:00Z',
                 lastSeenAt: '2027-01-09T17:09:00Z',
                 asOrigin: true,
                 everAsOrigin: true,
                 peerShare: 0.82,
                 goneAt: null,
+                watched: true,
               },
             ],
           },

@@ -237,9 +237,19 @@ export async function asnAnnouncements(r: ReadCtx): Promise<api.AsnAnnouncements
   const { ctx } = r;
   const campaign = await ctx.repos.campaigns.get(str(r.params.campaignId));
   if (!campaign) throw notFound('no such campaign');
-  const regions = (await ctx.repos.regions.listByCampaign(campaign.id)).filter((g) => g.enabled);
-  const sightings = await ctx.repos.asnSightings.list([...new Set(regions.map((g) => g.asn))], ANNOUNCEMENT_SIGHTINGS);
-  const byAsn = new Map<number, AsnSighting[]>();
+  const [regions, watchedRows] = await Promise.all([
+    ctx.repos.regions.listByCampaign(campaign.id).then((all) => all.filter((g) => g.enabled)),
+    ctx.repos.watchedPrefixes.list(campaign.id, { activeOnly: true }),
+  ]);
+  // Only an actively watched prefix is still polled, so only its open sightings count as live.
+  // Published ranges are polled even before their first watch-list row exists.
+  const watched = new Set([...watchedRows.map((w) => w.prefix), ...campaign.publishedRanges.map((p) => p.prefix)]);
+  const read = await ctx.repos.asnSightings.list([...new Set(regions.map((g) => g.asn))], ANNOUNCEMENT_SIGHTINGS + 1);
+  const truncated = read.length > ANNOUNCEMENT_SIGHTINGS;
+  const sightings = read.slice(0, ANNOUNCEMENT_SIGHTINGS).map((s) => ({ ...s, watched: watched.has(s.prefix) }));
+  type Seen = AsnSighting & { watched: boolean };
+  const isLive = (s: Seen) => s.goneAt === null && s.watched;
+  const byAsn = new Map<number, Seen[]>();
   for (const s of sightings) {
     let list = byAsn.get(s.asn);
     if (!list) byAsn.set(s.asn, (list = []));
@@ -250,9 +260,9 @@ export async function asnAnnouncements(r: ReadCtx): Promise<api.AsnAnnouncements
 
   const items: api.AsnAnnouncement[] = regions.map((g) => {
     const seen = byAsn.get(g.asn) ?? [];
-    const live = seen.filter((s) => s.goneAt === null);
+    const live = seen.filter(isLive);
     const prefixes = [...seen]
-      .sort((a, b) => Number(a.goneAt !== null) - Number(b.goneAt !== null) || b.lastSeenAt.localeCompare(a.lastSeenAt) || a.prefix.localeCompare(b.prefix))
+      .sort((a, b) => Number(!isLive(a)) - Number(!isLive(b)) || b.lastSeenAt.localeCompare(a.lastSeenAt) || a.prefix.localeCompare(b.prefix))
       .map(({ asn: _asn, ...rest }) => rest);
     return {
       asn: g.asn,
@@ -272,9 +282,9 @@ export async function asnAnnouncements(r: ReadCtx): Promise<api.AsnAnnouncements
     campaignId: campaign.id,
     at: ctx.clock.now().toISOString(),
     announcingCount: announcing.length,
-    latestFirstSeenAt: max(announcing.flatMap((i) => i.prefixes.filter((p) => p.goneAt === null).map((p) => p.firstSeenAt))),
+    latestFirstSeenAt: max(announcing.flatMap((i) => i.prefixes.filter((p) => p.goneAt === null && p.watched).map((p) => p.liveSince))),
     items,
-    truncated: sightings.length >= ANNOUNCEMENT_SIGHTINGS,
+    truncated,
   };
 }
 

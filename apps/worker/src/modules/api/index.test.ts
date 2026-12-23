@@ -349,27 +349,36 @@ describe('contract tests: every read route against a fixture-seeded D1', () => {
     expect(starts).toEqual([...starts].sort());
 
     const regions = await h.ctx.repos.regions.listByCampaign(h.ids.campaignId);
-    const [a, b] = [regions[0]!, regions[1]!];
+    const [a, b, c] = [regions[0]!, regions[1]!, regions[2]!];
     const rec = (prefix: string, at: string, seen: { asn: number; peerShare: number | null }[]) => h.ctx.repos.asnSightings.recordPoll({ prefix, regionId: a.id, polledAt: at, seen });
     await rec('192.0.2.0/24', '2027-01-09T17:01:00Z', [{ asn: a.asn, peerShare: 0.5 }]);
     await rec('198.51.100.0/24', '2027-01-09T17:02:00Z', [{ asn: a.asn, peerShare: null }, { asn: b.asn, peerShare: null }]);
     await rec('198.51.100.0/24', '2027-01-09T17:03:00Z', [{ asn: a.asn, peerShare: null }]);
     await rec('203.0.113.0/24', '2027-01-09T17:04:00Z', [{ asn: 64999, peerShare: 1 }]); // not a region ASN
+    const watch = (prefix: string, active: boolean) =>
+      h.ctx.repos.watchedPrefixes.upsert({ campaignId: h.ids.campaignId, prefix, parentRange: prefix, regionId: a.id, origin: 'discovered', firstSeenAt: NOW, lastSeenAt: NOW, active });
+    await watch('192.0.2.0/24', true);
+    await watch('198.51.100.0/24', true);
+    // Seen by c, still open, but its prefix left the watch list: not announced.
+    await h.ctx.repos.asnSightings.recordPoll({ prefix: '192.0.2.128/25', regionId: c.id, polledAt: '2027-01-09T17:05:00Z', seen: [{ asn: c.asn, peerShare: 1 }] });
+    await watch('192.0.2.128/25', false);
     h.db.reset();
     const body = await check(h, 'getAsnAnnouncements', url);
-    expect(h.db.count).toBeLessThanOrEqual(4);
+    expect(h.db.count).toBeLessThanOrEqual(5);
     expect(body.announcingCount).toBe(1);
-    expect(body.latestFirstSeenAt).toBe('2027-01-09T17:02:00Z');
+    expect(body.latestFirstSeenAt).toBe('2027-01-09T17:02:00.000Z');
     expect(body.items.map((i: { asn: number; status: string }) => [i.asn, i.status]).slice(0, 2)).toEqual([
       [a.asn, 'announcing'],
       [b.asn, 'withdrawn'],
     ]);
-    expect(body.items[0]).toMatchObject({ regionId: a.id, regionName: a.name, firstSeenAt: '2027-01-09T17:01:00Z', lastSeenAt: '2027-01-09T17:03:00Z' });
+    expect(body.items[0]).toMatchObject({ regionId: a.id, regionName: a.name, firstSeenAt: '2027-01-09T17:01:00.000Z', lastSeenAt: '2027-01-09T17:03:00.000Z' });
     expect(body.items[0].prefixes.map((p: { prefix: string; asOrigin: boolean }) => [p.prefix, p.asOrigin])).toEqual([
       ['198.51.100.0/24', false],
       ['192.0.2.0/24', true],
     ]);
-    expect(body.items[1].prefixes[0]).toMatchObject({ prefix: '198.51.100.0/24', goneAt: '2027-01-09T17:03:00Z' });
+    expect(body.items[1].prefixes[0]).toMatchObject({ prefix: '198.51.100.0/24', goneAt: '2027-01-09T17:03:00.000Z', watched: true });
+    const cItem = body.items.find((i: { asn: number }) => i.asn === c.asn);
+    expect(cItem).toMatchObject({ status: 'withdrawn', prefixes: [{ prefix: '192.0.2.128/25', goneAt: null, watched: false }] });
 
     const missing = await h.get(`/api/asn-announcements${q({ campaignId: 'nope' })}`);
     expect(missing.status).toBe(404);
@@ -693,7 +702,7 @@ describe('ASN directory', () => {
     h.db.reset();
     withNames(h, fakeNames({ cached: { 64500: 'A', 64496: 'B' } }).lookup);
     await h.get(path(h, '64500,64496'));
-    expect(h.db.count).toBeLessThanOrEqual(4);
+    expect(h.db.count).toBeLessThanOrEqual(5);
   });
 
   it('shares one 5-minute quota across requests (and isolates), from settings', async () => {
@@ -712,7 +721,7 @@ describe('ASN directory', () => {
     // Once this isolate has seen the window spent, misses skip D1 until it rolls.
     h.db.reset();
     await h.get(path(h, batch(35000)));
-    expect(h.db.count).toBeLessThanOrEqual(4);
+    expect(h.db.count).toBeLessThanOrEqual(5);
     // Names already fetched still answer from the cache while the quota is spent.
     const cachedNames = fakeNames({ cached: { 10000: 'KNOWN' } });
     withNames(h, cachedNames.lookup);

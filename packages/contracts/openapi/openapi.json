@@ -252,6 +252,9 @@
                 "firstSeenAt": {
                   "$ref": "#/components/schemas/IsoTimestamp"
                 },
+                "liveSince": {
+                  "$ref": "#/components/schemas/IsoTimestamp"
+                },
                 "lastSeenAt": {
                   "$ref": "#/components/schemas/IsoTimestamp"
                 },
@@ -282,17 +285,22 @@
                       "type": "null"
                     }
                   ]
+                },
+                "watched": {
+                  "type": "boolean"
                 }
               },
               "required": [
                 "prefix",
                 "regionId",
                 "firstSeenAt",
+                "liveSince",
                 "lastSeenAt",
                 "asOrigin",
                 "everAsOrigin",
                 "peerShare",
-                "goneAt"
+                "goneAt",
+                "watched"
               ]
             }
           }
@@ -422,6 +430,9 @@
           "firstSeenAt": {
             "$ref": "#/components/schemas/IsoTimestamp"
           },
+          "liveSince": {
+            "$ref": "#/components/schemas/IsoTimestamp"
+          },
           "lastSeenAt": {
             "$ref": "#/components/schemas/IsoTimestamp"
           },
@@ -459,6 +470,7 @@
           "prefix",
           "regionId",
           "firstSeenAt",
+          "liveSince",
           "lastSeenAt",
           "asOrigin",
           "everAsOrigin",
@@ -4050,6 +4062,12 @@
             "type": "integer",
             "minimum": 0,
             "maximum": 9007199254740991
+          },
+          "bgp.origin_scan.max_prefixes_per_asn": {
+            "default": 16,
+            "type": "integer",
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991
           }
         },
         "required": [
@@ -5167,7 +5185,7 @@
     "/api/asn-announcements": {
       "get": {
         "operationId": "getAsnAnnouncements",
-        "summary": "Where each region ASN of the campaign is announced now and has been, from the route poller.",
+        "summary": "Where each region ASN of the campaign is announced now and has been, from the route poller. A sighting counts as announced only while its prefix is on the active watch list.",
         "tags": [
           "read"
         ],
@@ -5219,11 +5237,13 @@
                           "prefix": "192.0.2.0/24",
                           "regionId": "campaign-example:zz-test-1",
                           "firstSeenAt": "2027-01-09T17:03:00Z",
+                          "liveSince": "2027-01-09T17:03:00Z",
                           "lastSeenAt": "2027-01-09T17:09:00Z",
                           "asOrigin": true,
                           "everAsOrigin": true,
                           "peerShare": 0.82,
-                          "goneAt": null
+                          "goneAt": null,
+                          "watched": true
                         }
                       ]
                     }

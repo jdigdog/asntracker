@@ -18,7 +18,8 @@ const STATUS: Record<Item['status'], { label: string; glyph: string; description
 const HOW =
   'Every watched prefix is polled for the routes route collectors see (every few minutes, every minute in a window). ' +
   "A region's new ASN counts as announced when it appears anywhere in an AS_PATH, as origin or upstream. " +
-  'Prefixes the new ASNs originate outside the published ranges are looked up every few hours and added to the watch list.';
+  'Prefixes the new ASNs originate outside the published ranges are looked up every few hours and added to the watch list. ' +
+  'The flag on the tab shows while any new ASN is announced, and is outlined until you open this tab after a new announcement.';
 
 /** Where each region's new ASN is announced now and has been, from the route poller. */
 export function AnnouncementsView() {
@@ -40,7 +41,7 @@ export function AnnouncementsView() {
     return () => {
       live = false;
     };
-  }, [data, campaign.id]);
+  }, [data, campaign.id, asnDirectory]);
 
   if (!data) {
     return (
@@ -60,10 +61,12 @@ export function AnnouncementsView() {
         <h1>
           ASN announcements <InfoTip text={HOW} label="How announcements are detected" />
         </h1>
-        <p role="status">
-          {announcing.length === 0
-            ? `None of the ${data.items.length} new region ASNs is announced on a watched prefix.`
-            : `${announcing.length} of ${data.items.length} new region ASNs ${announcing.length === 1 ? 'is' : 'are'} announced now.`}{' '}
+        <p>
+          <span role="status">
+            {announcing.length === 0
+              ? `None of the ${data.items.length} new region ASNs is announced on a watched prefix.`
+              : `${announcing.length} of ${data.items.length} new region ASNs ${announcing.length === 1 ? 'is' : 'are'} announced now.`}
+          </span>{' '}
           Checked {fmtTime(data.at)}.
           {error && <span class="form-error"> The latest refresh failed; showing the previous answer.</span>}
         </p>
@@ -134,8 +137,9 @@ function StatusBadge({ status }: { status: Item['status'] }) {
 }
 
 function AnnouncementCard({ item, code, name, timelineHref }: { item: Item; code: string; name: string | null; timelineHref: string }) {
-  const live = item.prefixes.filter((p) => p.goneAt === null);
-  const gone = item.prefixes.filter((p) => p.goneAt !== null);
+  const isLive = (p: Sighting) => p.goneAt === null && p.watched;
+  const live = item.prefixes.filter(isLive);
+  const gone = item.prefixes.filter((p) => !isLive(p));
   return (
     <article class="announcement-card">
       <header>
@@ -155,7 +159,7 @@ function AnnouncementCard({ item, code, name, timelineHref }: { item: Item; code
 }
 
 function PrefixTable({ caption, rows }: { caption: string; rows: Sighting[] }) {
-  const past = rows.some((r) => r.goneAt !== null);
+  const past = rows.some((r) => r.goneAt !== null || !r.watched);
   return (
     <table class="data-table announcement-prefixes">
       <caption>{caption}</caption>
@@ -177,7 +181,7 @@ function PrefixTable({ caption, rows }: { caption: string; rows: Sighting[] }) {
             <td>{r.asOrigin ? 'Origin' : r.everAsOrigin ? 'In path (was origin)' : 'In path'}</td>
             <td>{r.peerShare === null ? '\u2013' : fmtPct(r.peerShare * 100)}</td>
             <td>{fmtTime(r.firstSeenAt)}</td>
-            <td>{fmtTime(past ? r.goneAt : r.lastSeenAt)}</td>
+            <td>{past ? (r.goneAt ? fmtTime(r.goneAt) : `No longer watched (last seen ${fmtTime(r.lastSeenAt)})`) : fmtTime(r.lastSeenAt)}</td>
           </tr>
         ))}
       </tbody>

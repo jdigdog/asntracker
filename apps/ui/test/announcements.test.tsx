@@ -25,7 +25,7 @@ const entry = (r: typeof a, status: api.AnnouncementStatus, prefixes: api.AsnAnn
   prefixes,
 });
 const sighting = (prefix: string, over: Partial<api.AsnAnnouncement['prefixes'][number]> = {}) => ({
-  prefix, regionId: a.id, firstSeenAt: '2027-01-09T17:03:00Z', lastSeenAt: '2027-01-09T17:09:00Z', asOrigin: true, everAsOrigin: true, peerShare: 0.82, goneAt: null, ...over,
+  prefix, regionId: a.id, firstSeenAt: '2027-01-09T17:03:00Z', liveSince: '2027-01-09T17:03:00Z', lastSeenAt: '2027-01-09T17:09:00Z', asOrigin: true, everAsOrigin: true, peerShare: 0.82, goneAt: null, watched: true, ...over,
 });
 
 function body(over: Partial<api.AsnAnnouncementsResponse> = {}): api.AsnAnnouncementsResponse {
@@ -35,7 +35,11 @@ function body(over: Partial<api.AsnAnnouncementsResponse> = {}): api.AsnAnnounce
     announcingCount: 1,
     latestFirstSeenAt: '2027-01-09T17:03:00Z',
     items: [
-      entry(a, 'announcing', [sighting('192.0.2.0/24'), sighting('198.51.100.0/24', { asOrigin: false, everAsOrigin: false, peerShare: null, goneAt: '2027-01-09T17:08:00Z' })]),
+      entry(a, 'announcing', [
+        sighting('192.0.2.0/24'),
+        sighting('198.51.100.0/24', { asOrigin: false, everAsOrigin: false, peerShare: null, goneAt: '2027-01-09T17:08:00Z' }),
+        sighting('192.0.2.128/25', { watched: false }),
+      ]),
       entry(b, 'withdrawn', [sighting('203.0.113.0/24', { regionId: b.id, goneAt: '2027-01-09T16:00:00Z' })]),
       entry(c, 'not_seen'),
     ],
@@ -106,6 +110,8 @@ describe('announcements view', () => {
     const before = screen.getByRole('table', { name: `Prefixes that showed AS${a.asn} before` });
     expect(within(before).getByText('198.51.100.0/24')).toBeTruthy();
     expect(within(before).getByText('In path')).toBeTruthy();
+    expect(within(before).getByText(/No longer watched/)).toBeTruthy();
+    expect(within(now).queryByText('192.0.2.128/25')).toBeNull();
     const rest = screen.getByRole('table', { name: /not announced now/ });
     const rows = within(rest).getAllByRole('row').slice(1);
     expect(rows.map((r) => r.textContent)).toEqual([expect.stringMatching(/Seen, not now/), expect.stringMatching(/Not seen yet/)]);

@@ -48,7 +48,8 @@ export function watchedOriginLookup(source: WatchedOriginSource, fallback: Origi
           if (asn !== null) return asn;
         }
       }
-      const inRange = match !== undefined || watched.some((w) => cidrWithin(address, w.parentRange));
+      // Rows the origin scan found outside the published ranges are their own parent: not a published range.
+      const inRange = match !== undefined || watched.some((w) => !(w.origin === 'discovered' && w.parentRange === w.prefix) && cidrWithin(address, w.parentRange));
       if (inRange) options.onRangeFallback?.(address, { prefix: match?.prefix ?? null, reason: match ? 'no_recent_state' : 'no_watched_prefix' });
       if (!fallback) return null;
       return fallback.originAt(address, at, inRange ? { ...opts, maxAgeMs: options.campaignRangeMaxAgeMs } : opts);

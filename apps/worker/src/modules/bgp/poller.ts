@@ -14,7 +14,7 @@ import {
 } from '@routemon/contracts';
 import { minuteFloor, stateMessageId, storageSafe } from './ids';
 import { regionByAsn } from './regions';
-import { MAX_REFRESH_RANGES_PER_TICK, originScanAsns, refreshWatchList, scanOrigins, staleRanges } from './watchlist';
+import { MAX_REFRESH_RANGES_PER_TICK, isOriginScanRow, originScanAsns, refreshWatchList, scanOrigins, staleRanges } from './watchlist';
 
 /**
  * Route poller, run from the minute cron. Each watched prefix is polled at the cadence of its
@@ -46,6 +46,7 @@ type PollSettings = Pick<
   | 'cadence.window.margin_minutes'
   | 'cadence.settle.hours'
   | 'bgp.origin_scan.asns_per_tick'
+  | 'bgp.origin_scan.max_prefixes_per_asn'
 >;
 
 export function pollPeriod(mode: RegionMode, s: PollSettings): number {
@@ -196,7 +197,7 @@ export async function pollCampaign(ctx: ModuleContext, campaign: Campaign, tick:
   // Prefixes the region ASNs originate outside the published ranges, a few ASNs per baseline tick.
   const scanAsns = baselineTick && !rateLimitedAt ? originScanAsns(regions, tick, settings['bgp.origin_scan.asns_per_tick'], pollPeriod('baseline', settings)) : [];
   if (scanAsns.length > 0 && provider.prefixesOriginatedBy) {
-    const r = await scanOrigins(ctx, campaign, regions, watched, scanAsns, tick);
+    const r = await scanOrigins(ctx, campaign, regions, watched, scanAsns, tick, settings['bgp.origin_scan.max_prefixes_per_asn']);
     report.providerCalls += r.calls;
     report.originScan = r.asns;
     rateLimitedAt = r.rateLimitedUntil;
@@ -213,7 +214,8 @@ export async function pollCampaign(ctx: ModuleContext, campaign: Campaign, tick:
     }
   }
   const selected = selectDue(
-    [...candidates.values()].map((w) => ({ w, prefix: w.prefix, period: prefixPeriod(w.regionId, modes, settings) })),
+    // Origin-scan rows poll at baseline cadence, so they never crowd a window's own prefixes.
+    [...candidates.values()].map((w) => ({ w, prefix: w.prefix, period: isOriginScanRow(w) ? pollPeriod('baseline', settings) : prefixPeriod(w.regionId, modes, settings) })),
     tick,
     MAX_POLLS_PER_TICK,
   );

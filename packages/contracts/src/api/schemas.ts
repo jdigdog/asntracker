@@ -202,7 +202,7 @@ export type ReportResponse = z.infer<typeof ReportResponse>;
 /* ---------- campaign ASN announcements (1.9.0) ---------- */
 
 /**
- * announcing: some prefix is announced with the ASN in its AS_PATH at its latest poll;
+ * announcing: some watched prefix is announced with the ASN in its AS_PATH at its latest poll;
  * withdrawn: seen before, on no prefix now; not_seen: never seen.
  */
 export const AnnouncementStatus = z.enum(['announcing', 'withdrawn', 'not_seen']).meta({ id: 'AnnouncementStatus' });
@@ -219,8 +219,12 @@ export const AsnAnnouncement = z
     firstSeenAt: IsoTimestamp.nullable(),
     /** Latest sighting on any prefix; null when never seen. */
     lastSeenAt: IsoTimestamp.nullable(),
-    /** Prefixes the ASN has been seen on, still-announced first, then newest lastSeenAt first. */
-    prefixes: z.array(AsnSighting.omit({ asn: true })),
+    /**
+     * Prefixes the ASN has been seen on, still-announced first, then newest lastSeenAt first.
+     * `watched` is false when the prefix has left the active watch list; such a sighting no
+     * longer counts as announced even when goneAt is null (nothing polls it any more).
+     */
+    prefixes: z.array(AsnSighting.omit({ asn: true }).extend({ watched: z.boolean() })),
   })
   .meta({ id: 'AsnAnnouncement' });
 export type AsnAnnouncement = z.infer<typeof AsnAnnouncement>;
@@ -231,7 +235,7 @@ export const AsnAnnouncementsResponse = z
     at: IsoTimestamp,
     /** Region ASNs with status announcing. Drives the alert flag on the tab. */
     announcingCount: z.number().int().min(0),
-    /** Newest firstSeenAt among announcing prefixes; lets a client tell new announcements apart. */
+    /** Newest liveSince among announcing prefixes; lets a client tell new (or re-) announcements apart. */
     latestFirstSeenAt: IsoTimestamp.nullable(),
     /** One per enabled region: announcing first, then by window start. */
     items: z.array(AsnAnnouncement),

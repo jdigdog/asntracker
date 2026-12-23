@@ -94,6 +94,8 @@ export const SettingsSchema = z
      * added to the watch list. 0 turns the scan off.
      */
     'bgp.origin_scan.asns_per_tick': z.number().int().min(0).default(2),
+    /** Most prefixes outside the published ranges the origin scan watches per ASN. They poll at baseline cadence. */
+    'bgp.origin_scan.max_prefixes_per_asn': positiveInt.default(16),
   })
   .meta({ id: 'Settings' });
 export type Settings = z.infer<typeof SettingsSchema>;

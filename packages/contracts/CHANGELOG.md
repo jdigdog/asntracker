@@ -14,13 +14,16 @@ Additive.
   poll (`recordPoll`), so reads never scan `bgp_state`.
 - Route `GET /api/asn-announcements?campaignId=` (`getAsnAnnouncements`,
   `AsnAnnouncementsResponse`): per enabled region, status `announcing` / `withdrawn` /
-  `not_seen`, the prefixes and times, and `announcingCount` / `latestFirstSeenAt` for the UI's
-  tab flag.
+  `not_seen`, the prefixes and times (`watched` false once a prefix leaves the active watch
+  list; such a sighting no longer counts as announced), and `announcingCount` /
+  `latestFirstSeenAt` (newest `liveSince`) for the UI's tab flag.
 - `BgpPollProvider.prefixesOriginatedBy?(asn)` (optional): prefixes the ASN originates
   anywhere. The bgp module watches those outside the published ranges as `discovered` rows
   whose parent range is the prefix itself.
-- Settings key `bgp.origin_scan.asns_per_tick` (2; 0 turns the scan off): region ASNs looked
-  up per baseline poll tick, rotating through all of them.
+- Settings keys `bgp.origin_scan.asns_per_tick` (2; 0 turns the scan off): region ASNs looked
+  up per baseline poll tick, rotating through all of them; and
+  `bgp.origin_scan.max_prefixes_per_asn` (16): scan rows kept per ASN. Scan rows poll at
+  baseline cadence.
 
 ## 1.8.0 (public read on production)
 

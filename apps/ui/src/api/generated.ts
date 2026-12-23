@@ -15,7 +15,7 @@ export interface Operations {
   getCampaign: { method: 'get'; path: '/api/campaigns/{campaignId}'; admin: false; status: 200; pathParams: { campaignId: string }; query: Record<string, never>; body: never; response: z.output<typeof api.CampaignDetailResponse> };
   /** Names and campaign roles for up to 100 ASNs, for labelling. Names may be null until known. */
   listAsns: { method: 'get'; path: '/api/asns'; admin: false; status: 200; pathParams: Record<string, never>; query: { campaignId: string; asns: string }; body: never; response: z.output<typeof api.AsnListResponse> };
-  /** Where each region ASN of the campaign is announced now and has been, from the route poller. */
+  /** Where each region ASN of the campaign is announced now and has been, from the route poller. A sighting counts as announced only while its prefix is on the active watch list. */
   getAsnAnnouncements: { method: 'get'; path: '/api/asn-announcements'; admin: false; status: 200; pathParams: Record<string, never>; query: { campaignId: string }; body: never; response: z.output<typeof api.AsnAnnouncementsResponse> };
   /** Source x target state at an instant. */
   getMesh: { method: 'get'; path: '/api/mesh'; admin: false; status: 200; pathParams: Record<string, never>; query: { campaignId: string; at?: string }; body: never; response: z.output<typeof api.MeshResponse> };
