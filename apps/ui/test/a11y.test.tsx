@@ -34,6 +34,7 @@ const pages: [string, string, () => Promise<unknown>][] = [
   // Ready once the ASN directory has answered (role tags and the role colour key are drawn).
   ['drill-down sankey', hashOf('/drill', { campaign, event: event.id, tab: 'sankey', prefix: data.watchedPrefixes[0]!.prefix }), () => screen.findByRole('list', { name: 'Network colours by role' })],
   ['incidents', hashOf('/incidents', { campaign }), () => screen.findByRole('list', { name: /newest first/ })],
+  ['announcements', hashOf('/announcements', { campaign }), () => screen.findByRole('heading', { name: /Region ASNs|Other region ASNs/ })],
   ['incident', hashOf(`/incidents/${encodeURIComponent(data.incidents[0]!.id)}`, { campaign }), () => screen.findByRole('heading', { name: 'Facts' })],
   ['report', hashOf('/report', { campaign, wave: region.windowStart.slice(0, 10) }), () => screen.findByRole('table', { name: 'Prefixes' })],
   ['admin list', '#/admin/targets', () => screen.findByRole('table', { name: 'Targets' })],

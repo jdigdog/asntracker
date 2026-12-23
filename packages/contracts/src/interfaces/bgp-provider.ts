@@ -14,6 +14,8 @@ export interface BgpPollProvider {
   routesForPrefix(prefix: string, context: RoutesContext): Promise<{ state: BgpStateInput; raw: unknown }>;
   /** Announced prefixes equal to or more specific than the given range. */
   prefixesWithin(range: string): Promise<string[]>;
+  /** Prefixes the routing table shows the ASN originating (contracts 1.9.0; optional). */
+  prefixesOriginatedBy?(asn: Asn): Promise<string[]>;
 }
 
 export interface StreamFilter {

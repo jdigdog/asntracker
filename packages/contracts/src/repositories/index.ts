@@ -2,7 +2,7 @@ import type { Asn, Page, PageRequest, TimeRange } from '../common';
 import type { ResourceDefinition } from '../admin/resource';
 import type { AuditAction, AuditEntry, AuditEntryInput } from '../domain/audit';
 import type { Baseline } from '../domain/baseline';
-import type { BgpState, BgpStateInput, BgpUpdate, BgpUpdateInput, CoverageFeed, CoverageGap, WatchedPrefix } from '../domain/bgp';
+import type { AsnSighting, AsnSightingPoll, BgpState, BgpStateInput, BgpUpdate, BgpUpdateInput, CoverageFeed, CoverageGap, WatchedPrefix } from '../domain/bgp';
 import type { Campaign } from '../domain/campaign';
 import type { Event, EventType } from '../domain/event';
 import type { Incident, IncidentStatus, IncidentSummary, NarrativeStatus } from '../domain/incident';
@@ -130,6 +130,18 @@ export interface BgpUpdateRepository {
   bucketsForRegion(regionId: string, range: TimeRange, bucketMinutes: number): Promise<UpdateBucket[]>;
   /** AS_PATHs seen for a prefix in a range, with counts (for the Sankey view). */
   asPathsForPrefix(prefix: string, range: TimeRange, limit: number): Promise<{ asPath: Asn[]; count: number }[]>;
+}
+
+/** Campaign ASN sightings per prefix (contracts 1.9.0). Small: one row per (asn, prefix). */
+export interface AsnSightingRepository {
+  /**
+   * Records one stored poll: upserts a row per ASN seen (setting lastSeenAt, origin fields and
+   * clearing goneAt) and sets goneAt on this prefix's other rows that are not yet gone.
+   * One batch, at most two statements plus one per ASN seen.
+   */
+  recordPoll(poll: AsnSightingPoll): Promise<void>;
+  /** Every sighting of the given ASNs, newest lastSeenAt first, at most `limit` rows. */
+  list(asns: Asn[], limit: number): Promise<AsnSighting[]>;
 }
 
 export interface WatchedPrefixRepository {
@@ -287,4 +299,5 @@ export interface Repositories {
   seedRuns: SeedRunRepository;
   resources: ResourceStore;
   lookupQuotas: LookupQuotaRepository;
+  asnSightings: AsnSightingRepository;
 }

@@ -20,6 +20,7 @@ import * as reads from './reads';
  *   asns       1 settings + 1 campaign + 1 regions + 1 sources, + 1 quota batch (2 statements)
  *              only when a name is not cached (names come from the lookup, at most 25 network
  *              lookups per request and 8 in flight, out of the shared 5-minute quota)
+ *   announcements  1 settings + 1 campaign + 1 regions + 1 watched prefixes + 1 sightings
  *   report     1 settings + 1 region + 1 watched prefixes + 10 bgp_state pages + 2 incident pages
  *   draft      1 settings + 1 region (the draft itself is one raw-store read)
  *   others     at most 5
@@ -37,6 +38,7 @@ const HANDLERS: Record<string, { handler: Handler; status: number }> = {
   listCampaigns: { handler: reads.listCampaigns, status: 200 },
   getCampaign: { handler: reads.getCampaign, status: 200 },
   listAsns: { handler: reads.listAsns, status: 200 },
+  getAsnAnnouncements: { handler: reads.asnAnnouncements, status: 200 },
   getMesh: { handler: reads.mesh, status: 200 },
   getRegionTimeline: { handler: reads.timeline, status: 200 },
   getSamplePath: { handler: reads.samplePath, status: 200 },

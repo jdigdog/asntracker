@@ -8,3 +8,4 @@ export const loadIncidents = (): Promise<ComponentType> => import('../views/inci
 export const loadIncident = (): Promise<ComponentType> => import('../views/incidents/IncidentDetail').then((m) => m.IncidentDetail);
 export const loadReport = (): Promise<ComponentType> => import('../views/report/ReportView').then((m) => m.ReportView);
 export const loadAdmin = (): Promise<ComponentType> => import('../views/admin/AdminView').then((m) => m.AdminView);
+export const loadAnnouncements = (): Promise<ComponentType> => import('../views/announcements/AnnouncementsView').then((m) => m.AnnouncementsView);

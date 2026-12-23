@@ -1,5 +1,8 @@
 import type {
   Asn,
+  AsnSighting,
+  AsnSightingPoll,
+  AsnSightingRepository,
   BgpState,
   BgpStateInput,
   BgpStateRepository,
@@ -26,7 +29,7 @@ import {
   fromJson,
   keysetClause,
   num,
-
+  numNullable,
   placeholders,
   str,
   strNullable,
@@ -252,6 +255,79 @@ export class D1WatchedPrefixRepository implements WatchedPrefixRepository {
       .bind(at, campaignId, parentRange, ...seen)
       .run();
     return res.meta.changes ?? 0;
+  }
+}
+
+/* ---------- asn_sightings ---------- */
+
+const sightingRow = (r: Row): AsnSighting => ({
+  asn: num(r.asn),
+  prefix: str(r.prefix),
+  regionId: strNullable(r.region_id),
+  firstSeenAt: str(r.first_seen_at),
+  liveSince: str(r.live_since),
+  lastSeenAt: str(r.last_seen_at),
+  asOrigin: toBool(r.as_origin),
+  everAsOrigin: toBool(r.ever_as_origin),
+  peerShare: numNullable(r.peer_share),
+  goneAt: strNullable(r.gone_at),
+});
+
+/** Most ASNs one poll can report: the gone UPDATE binds three more, inside D1's 100 per statement. */
+const MAX_SEEN_PER_POLL = 90;
+
+/** Same instant, one spelling: provider data times may or may not carry milliseconds. */
+const canonical = (iso: string) => {
+  const ms = Date.parse(iso);
+  return Number.isNaN(ms) ? iso : new Date(ms).toISOString();
+};
+
+export class D1AsnSightingRepository implements AsnSightingRepository {
+  constructor(private readonly db: SqlDatabase) {}
+
+  async recordPoll(poll: AsnSightingPoll) {
+    const seen = [...new Map(poll.seen.map((s) => [s.asn, s])).values()];
+    if (seen.length > MAX_SEEN_PER_POLL) throw new Error(`recordPoll: at most ${MAX_SEEN_PER_POLL} ASNs per poll`);
+    const at = canonical(poll.polledAt);
+    // A poll older than the row's latest sighting only lowers first_seen_at (replays,
+    // out-of-order ticks). A poll between the last sighting and gone_at does not reopen it; the
+    // poller records polls in order, so a replay later than gone_at is not expected.
+    const upserts = seen.map((s) =>
+      this.db
+        .prepare(
+          `INSERT INTO asn_sightings (asn, prefix, region_id, first_seen_at, live_since, last_seen_at, as_origin, ever_as_origin, peer_share, gone_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)
+           ON CONFLICT (asn, prefix) DO UPDATE SET
+             first_seen_at = MIN(asn_sightings.first_seen_at, excluded.first_seen_at),
+             live_since = CASE
+               WHEN excluded.last_seen_at < asn_sightings.last_seen_at THEN asn_sightings.live_since
+               WHEN asn_sightings.gone_at IS NOT NULL AND excluded.last_seen_at >= asn_sightings.gone_at THEN excluded.live_since
+               ELSE asn_sightings.live_since END,
+             region_id = CASE WHEN excluded.last_seen_at >= asn_sightings.last_seen_at THEN excluded.region_id ELSE asn_sightings.region_id END,
+             as_origin = CASE WHEN excluded.last_seen_at >= asn_sightings.last_seen_at THEN excluded.as_origin ELSE asn_sightings.as_origin END,
+             peer_share = CASE WHEN excluded.last_seen_at >= asn_sightings.last_seen_at THEN excluded.peer_share ELSE asn_sightings.peer_share END,
+             ever_as_origin = MAX(asn_sightings.ever_as_origin, excluded.ever_as_origin),
+             gone_at = CASE WHEN asn_sightings.gone_at IS NOT NULL AND excluded.last_seen_at < asn_sightings.gone_at THEN asn_sightings.gone_at ELSE NULL END,
+             last_seen_at = MAX(asn_sightings.last_seen_at, excluded.last_seen_at)`,
+        )
+        .bind(s.asn, poll.prefix, poll.regionId, at, at, at, bit(s.peerShare !== null), bit(s.peerShare !== null), s.peerShare),
+    );
+    const keep = seen.length > 0 ? `AND asn NOT IN ${placeholders(seen.length)}` : '';
+    const gone = this.db
+      .prepare(`UPDATE asn_sightings SET gone_at = ? WHERE prefix = ? AND gone_at IS NULL AND last_seen_at < ? ${keep}`)
+      .bind(at, poll.prefix, at, ...seen.map((s) => s.asn));
+    await this.db.batch([...upserts, gone]);
+  }
+
+  async list(asns: Asn[], limit: number) {
+    const wanted = [...new Set(asns)];
+    if (wanted.length === 0) return [];
+    if (wanted.length > MAX_SEEN_PER_POLL) throw new Error(`list: at most ${MAX_SEEN_PER_POLL} ASNs`); // 90 ASNs + LIMIT = 91 binds
+    const { results } = await this.db
+      .prepare(`SELECT * FROM asn_sightings WHERE asn IN ${placeholders(wanted.length)} ORDER BY last_seen_at DESC, asn, prefix LIMIT ?`)
+      .bind(...wanted, Math.max(1, Math.min(5000, Math.floor(limit))))
+      .all<Row>();
+    return results.map(sightingRow);
   }
 }
 

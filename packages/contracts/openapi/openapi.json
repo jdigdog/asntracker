@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Route monitor API",
-    "version": "1.8.0",
+    "version": "1.9.0",
     "description": "Read routes and /api/admin/* for the route monitor. Every request needs a valid Cloudflare Access token; admin routes need the admin role. Generated from packages/contracts/src/api/routes.ts; do not edit by hand."
   },
   "tags": [
@@ -65,6 +65,14 @@
           "eventTypes",
           "peakLossPct",
           "durationMinutes"
+        ]
+      },
+      "AnnouncementStatus": {
+        "type": "string",
+        "enum": [
+          "announcing",
+          "withdrawn",
+          "not_seen"
         ]
       },
       "AsBlock": {
@@ -169,6 +177,190 @@
         "minimum": 0,
         "maximum": 4294967295
       },
+      "AsnAnnouncement": {
+        "type": "object",
+        "properties": {
+          "asn": {
+            "$ref": "#/components/schemas/Asn"
+          },
+          "regionId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "regionName": {
+            "type": "string"
+          },
+          "window": {
+            "type": "object",
+            "properties": {
+              "start": {
+                "$ref": "#/components/schemas/IsoTimestamp"
+              },
+              "end": {
+                "$ref": "#/components/schemas/IsoTimestamp"
+              }
+            },
+            "required": [
+              "start",
+              "end"
+            ]
+          },
+          "status": {
+            "$ref": "#/components/schemas/AnnouncementStatus"
+          },
+          "firstSeenAt": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/IsoTimestamp"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "lastSeenAt": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/IsoTimestamp"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "prefixes": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "prefix": {
+                  "$ref": "#/components/schemas/Cidr"
+                },
+                "regionId": {
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 200
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "firstSeenAt": {
+                  "$ref": "#/components/schemas/IsoTimestamp"
+                },
+                "liveSince": {
+                  "$ref": "#/components/schemas/IsoTimestamp"
+                },
+                "lastSeenAt": {
+                  "$ref": "#/components/schemas/IsoTimestamp"
+                },
+                "asOrigin": {
+                  "type": "boolean"
+                },
+                "everAsOrigin": {
+                  "type": "boolean"
+                },
+                "peerShare": {
+                  "anyOf": [
+                    {
+                      "type": "number",
+                      "minimum": 0,
+                      "maximum": 1
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "goneAt": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/IsoTimestamp"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "watched": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "prefix",
+                "regionId",
+                "firstSeenAt",
+                "liveSince",
+                "lastSeenAt",
+                "asOrigin",
+                "everAsOrigin",
+                "peerShare",
+                "goneAt",
+                "watched"
+              ]
+            }
+          }
+        },
+        "required": [
+          "asn",
+          "regionId",
+          "regionName",
+          "window",
+          "status",
+          "firstSeenAt",
+          "lastSeenAt",
+          "prefixes"
+        ]
+      },
+      "AsnAnnouncementsResponse": {
+        "type": "object",
+        "properties": {
+          "campaignId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "at": {
+            "$ref": "#/components/schemas/IsoTimestamp"
+          },
+          "announcingCount": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "latestFirstSeenAt": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/IsoTimestamp"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AsnAnnouncement"
+            }
+          },
+          "truncated": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "campaignId",
+          "at",
+          "announcingCount",
+          "latestFirstSeenAt",
+          "items",
+          "truncated"
+        ]
+      },
       "AsnInfo": {
         "type": "object",
         "properties": {
@@ -212,6 +404,78 @@
           "excluded_source",
           "probe_network",
           "other"
+        ]
+      },
+      "AsnSighting": {
+        "type": "object",
+        "properties": {
+          "asn": {
+            "$ref": "#/components/schemas/Asn"
+          },
+          "prefix": {
+            "$ref": "#/components/schemas/Cidr"
+          },
+          "regionId": {
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 200
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "firstSeenAt": {
+            "$ref": "#/components/schemas/IsoTimestamp"
+          },
+          "liveSince": {
+            "$ref": "#/components/schemas/IsoTimestamp"
+          },
+          "lastSeenAt": {
+            "$ref": "#/components/schemas/IsoTimestamp"
+          },
+          "asOrigin": {
+            "type": "boolean"
+          },
+          "everAsOrigin": {
+            "type": "boolean"
+          },
+          "peerShare": {
+            "anyOf": [
+              {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 1
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "goneAt": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/IsoTimestamp"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "asn",
+          "prefix",
+          "regionId",
+          "firstSeenAt",
+          "liveSince",
+          "lastSeenAt",
+          "asOrigin",
+          "everAsOrigin",
+          "peerShare",
+          "goneAt"
         ]
       },
       "AuditAction": {
@@ -3792,6 +4056,18 @@
             "type": "integer",
             "exclusiveMinimum": 0,
             "maximum": 9007199254740991
+          },
+          "bgp.origin_scan.asns_per_tick": {
+            "default": 2,
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "bgp.origin_scan.max_prefixes_per_asn": {
+            "default": 16,
+            "type": "integer",
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991
           }
         },
         "required": [
@@ -4898,6 +5174,128 @@
                   "error": {
                     "code": "unauthenticated",
                     "message": "missing or invalid Access token"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/asn-announcements": {
+      "get": {
+        "operationId": "getAsnAnnouncements",
+        "summary": "Where each region ASN of the campaign is announced now and has been, from the route poller. A sighting counts as announced only while its prefix is on the active watch list.",
+        "tags": [
+          "read"
+        ],
+        "security": [
+          {
+            "cloudflareAccess": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "campaignId",
+            "in": "query",
+            "required": true,
+            "description": "Campaign id.",
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 200
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "One entry per enabled region, announcing first.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AsnAnnouncementsResponse"
+                },
+                "example": {
+                  "campaignId": "campaign-example",
+                  "at": "2027-01-09T17:10:00Z",
+                  "announcingCount": 1,
+                  "latestFirstSeenAt": "2027-01-09T17:03:00Z",
+                  "items": [
+                    {
+                      "asn": 64500,
+                      "regionId": "campaign-example:zz-test-1",
+                      "regionName": "Region A",
+                      "window": {
+                        "start": "2027-01-09T17:00:00Z",
+                        "end": "2027-01-09T19:00:00Z"
+                      },
+                      "status": "announcing",
+                      "firstSeenAt": "2027-01-09T17:03:00Z",
+                      "lastSeenAt": "2027-01-09T17:09:00Z",
+                      "prefixes": [
+                        {
+                          "prefix": "192.0.2.0/24",
+                          "regionId": "campaign-example:zz-test-1",
+                          "firstSeenAt": "2027-01-09T17:03:00Z",
+                          "liveSince": "2027-01-09T17:03:00Z",
+                          "lastSeenAt": "2027-01-09T17:09:00Z",
+                          "asOrigin": true,
+                          "everAsOrigin": true,
+                          "peerShare": 0.82,
+                          "goneAt": null,
+                          "watched": true
+                        }
+                      ]
+                    }
+                  ],
+                  "truncated": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid parameters.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "example": {
+                  "error": {
+                    "code": "bad_request",
+                    "message": "invalid query parameter: at"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No valid Access token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "example": {
+                  "error": {
+                    "code": "unauthenticated",
+                    "message": "missing or invalid Access token"
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such resource.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "example": {
+                  "error": {
+                    "code": "not_found",
+                    "message": "not found"
                   }
                 }
               }

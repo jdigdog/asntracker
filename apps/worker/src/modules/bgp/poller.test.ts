@@ -7,7 +7,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { armListeners, module } from './index';
 import { MAX_POLLS_PER_TICK, nextBackoff, parseRateLimit, pollTick } from './poller';
 import { FakePollProvider, rateLimited } from './testing';
-import { MAX_DISCOVERED_PER_RANGE, MAX_REFRESH_RANGES_PER_TICK } from './watchlist';
+import { MAX_DISCOVERED_PER_RANGE, MAX_REFRESH_RANGES_PER_TICK, originScanAsns } from './watchlist';
 
 const SEED = JSON.parse(readFileSync(new URL('../../../../../seed/campaign-1.json', import.meta.url), 'utf8')) as unknown;
 const CAMPAIGN = 'genesys-asn-2027';
@@ -340,11 +340,104 @@ describe('poller', () => {
     };
     // Settings are cached by this test's reader; in the worker each invocation reads them once (+1).
     expect(await count('2026-12-18T00:31:00Z')).toBeLessThanOrEqual(4); // campaigns, regions, open gap, watched list
-    // + open gap, watched list, and per prefix: latest + insert
-    expect(await count('2026-12-18T00:45:00Z')).toBeLessThanOrEqual(4 + 2 * prefixes);
+    // + open gap, watched list, and per prefix: latest + insert + sightings (no ASN seen: one statement)
+    expect(await count('2026-12-18T00:45:00Z')).toBeLessThanOrEqual(4 + 3 * prefixes);
     // + targets, samples, re-list, and per refreshed range: latest + upsert per prefix, deactivate
     const refreshed = WITHIN.length + 1;
-    expect(await count('2026-12-19T00:00:00Z')).toBeLessThanOrEqual(4 + 2 * prefixes + 3 + 2 * refreshed + MAX_REFRESH_RANGES_PER_TICK);
+    // (the origin scan finds nothing here, so it adds no queries)
+    expect(await count('2026-12-19T00:00:00Z')).toBeLessThanOrEqual(4 + 3 * prefixes + 3 + 2 * refreshed + MAX_REFRESH_RANGES_PER_TICK);
+  });
+});
+
+describe('campaign ASN sightings', () => {
+  it('records each region ASN seen on a prefix and when it stops being seen', async () => {
+    await h.bootstrap();
+    const p = '52.129.100.0/24';
+    h.provider.overrides.set(p, { campaignAsnPresent: true, campaignAsnsSeen: [402871], origins: [{ asn: 402871, peerShare: 0.6 }, { asn: 16509, peerShare: 0.4 }] });
+    await h.tick('2026-12-18T00:45:00Z');
+    expect(await h.repos.asnSightings.list([402871], 10)).toEqual([
+      { asn: 402871, prefix: p, regionId: SEOUL, firstSeenAt: '2026-12-18T00:45:00.000Z', liveSince: '2026-12-18T00:45:00.000Z', lastSeenAt: '2026-12-18T00:45:00.000Z', asOrigin: true, everAsOrigin: true, peerShare: 0.6, goneAt: null },
+    ]);
+    h.provider.overrides.delete(p);
+    await h.tick('2026-12-18T01:00:00Z');
+    expect((await h.repos.asnSightings.list([402871], 10))[0]).toMatchObject({ lastSeenAt: '2026-12-18T00:45:00.000Z', goneAt: '2026-12-18T01:00:00.000Z' });
+  });
+
+  it('a failed sighting write keeps the poll', async () => {
+    h.ctx.repos = { ...h.repos, asnSightings: { recordPoll: () => Promise.reject(new Error('d1 down')), list: async () => [] } };
+    const [r] = await h.tick('2026-12-18T00:00:00Z');
+    expect(r!.stored).toBeGreaterThan(0);
+    expect(r!.failed).toBe(0);
+  });
+});
+
+describe('origin scan', () => {
+  const ASNS = [402867, 402868, 402869];
+  const regions = ASNS.map((asn) => ({ asn, enabled: true }));
+
+  it('rotates through the region ASNs, perTick per baseline period', () => {
+    const at = (m: number) => new Date(Date.UTC(2026, 11, 18, 0, m));
+    const seen = [0, 15, 30].map((m) => originScanAsns(regions, at(m), 2, 15));
+    expect(new Set(seen.flat())).toEqual(new Set(ASNS));
+    expect(seen.every((s) => s.length === 2)).toBe(true);
+    expect(originScanAsns(regions, at(0), 0, 15)).toEqual([]);
+    expect(originScanAsns(regions, at(0), 5, 15)).toHaveLength(3);
+    expect(originScanAsns([{ asn: 1, enabled: false }], at(0), 2, 15)).toEqual([]);
+  });
+
+  it('watches prefixes a region ASN originates outside the published ranges, and drops them when it stops', async () => {
+    await h.bootstrap();
+    const outside = '198.51.100.0/24';
+    // Every region ASN originates the outside prefix plus a prefix already watched in a published range.
+    for (const asn of [402871, 402874]) h.provider.originated.set(asn, asn === 402871 ? [outside, WITHIN[1]!, RANGE] : []);
+    h.ctx.settings = { ...h.ctx.settings, all: async () => ({ ...(await createSettingsReader(h.repos.settings).all()), 'bgp.origin_scan.asns_per_tick': 30 }) } as typeof h.ctx.settings;
+    const [r] = await h.tick('2026-12-18T00:45:00Z');
+    expect(r!.originScan.length).toBeGreaterThan(20);
+    const watched = await h.repos.watchedPrefixes.list(CAMPAIGN);
+    expect(watched.find((w) => w.prefix === outside)).toMatchObject({ parentRange: outside, origin: 'discovered', regionId: SEOUL, active: true });
+    expect(watched.find((w) => w.prefix === WITHIN[1])!.parentRange).toBe(RANGE);
+    expect(h.provider.routeCalls).toContain(outside);
+
+    // Still showing a region ASN on its latest poll: kept even when no scan finds it.
+    h.provider.overrides.set(outside, { campaignAsnPresent: true, campaignAsnsSeen: [402871] });
+    await h.tick('2026-12-18T01:00:00Z');
+    h.provider.originated.set(402871, []);
+    await h.tick('2026-12-18T01:15:00Z');
+    expect((await h.repos.watchedPrefixes.list(CAMPAIGN)).find((w) => w.prefix === outside)!.active).toBe(true);
+    // Neither found nor showing a region ASN: dropped.
+    h.provider.overrides.delete(outside);
+    await h.tick('2026-12-18T01:30:00Z');
+    await h.tick('2026-12-18T01:45:00Z');
+    expect((await h.repos.watchedPrefixes.list(CAMPAIGN)).find((w) => w.prefix === outside)!.active).toBe(false);
+  });
+
+  it('skips prefixes inside a published range, caps prefixes per ASN, and polls scan rows at baseline cadence', async () => {
+    await h.bootstrap();
+    const many = Array.from({ length: 20 }, (_, i) => `198.51.${i}.0/24`);
+    h.provider.originated.set(402871, ['52.129.96.128/25', ...many]);
+    h.ctx.settings = {
+      ...h.ctx.settings,
+      all: async () => ({ ...(await createSettingsReader(h.repos.settings).all()), 'bgp.origin_scan.asns_per_tick': 30, 'bgp.origin_scan.max_prefixes_per_asn': 5 }),
+    } as typeof h.ctx.settings;
+    await h.tick('2026-12-18T00:45:00Z');
+    const scanRows = (await h.repos.watchedPrefixes.list(CAMPAIGN)).filter((w) => w.parentRange === w.prefix && w.origin === 'discovered');
+    expect(scanRows.map((w) => w.prefix)).toEqual(many.slice(0, 5).sort());
+    expect((await h.repos.watchedPrefixes.list(CAMPAIGN)).some((w) => w.prefix === '52.129.96.128/25')).toBe(false);
+    // Seoul in its window polls every minute; its scan rows wait for the baseline period.
+    h.provider.routeCalls.length = 0;
+    await h.tick('2027-01-09T17:01:00Z');
+    expect(h.provider.routeCalls.some((p) => many.includes(p))).toBe(false);
+  });
+
+  it('a failed lookup changes nothing and a rate limit pauses polling', async () => {
+    await h.bootstrap();
+    h.ctx.settings = { ...h.ctx.settings, all: async () => ({ ...(await createSettingsReader(h.repos.settings).all()), 'bgp.origin_scan.asns_per_tick': 2 }) } as typeof h.ctx.settings;
+    h.provider.originErrors = [new Error('boom'), rateLimited('2026-12-18T00:50:00Z')];
+    const before = await h.repos.watchedPrefixes.list(CAMPAIGN);
+    const [r] = await h.tick('2026-12-18T00:45:00Z');
+    expect(r!.rateLimitedUntil).not.toBeNull();
+    expect(r!.polled).toBe(0);
+    expect(await h.repos.watchedPrefixes.list(CAMPAIGN)).toEqual(before);
   });
 });
 

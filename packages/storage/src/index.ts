@@ -1,7 +1,7 @@
 import type { Repositories, SqlDatabase } from '@routemon/contracts';
 import { D1CampaignRepository, D1RegionRepository, D1SourceRepository, D1TargetRepository } from './d1/config';
 import { D1MeasurementRepository, D1PathRepository, D1SampleRepository } from './d1/data';
-import { D1BgpStateRepository, D1BgpUpdateRepository, D1CoverageGapRepository, D1WatchedPrefixRepository } from './d1/bgp';
+import { D1AsnSightingRepository, D1BgpStateRepository, D1BgpUpdateRepository, D1CoverageGapRepository, D1WatchedPrefixRepository } from './d1/bgp';
 import {
   D1AuditLogRepository,
   D1BaselineRepository,
@@ -41,6 +41,7 @@ export function createRepositories(db: SqlDatabase, options: StorageOptions = {}
     seedRuns: new D1SeedRunRepository(db),
     resources: new D1ResourceStore(db, newId),
     lookupQuotas: new D1LookupQuotaRepository(db),
+    asnSightings: new D1AsnSightingRepository(db),
   };
 }
 

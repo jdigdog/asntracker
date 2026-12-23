@@ -368,7 +368,7 @@ export function createStreamListener(options: ListenerOptions = {}): StreamListe
     }
     const watched = await ctx.repos.watchedPrefixes.list(campaignId, { activeOnly: true });
     const ranges = [...new Set(campaign.publishedRanges.map((r) => r.prefix))];
-    // Watched prefixes outside every published range (should not happen) are subscribed too.
+    // Watched prefixes outside every published range (found by the origin scan) are subscribed too.
     for (const w of watched) if (!ranges.some((r) => within(w.prefix, r))) ranges.push(w.prefix);
     const s: Session = {
       campaignId,

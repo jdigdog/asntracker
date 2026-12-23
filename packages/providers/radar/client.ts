@@ -1,5 +1,5 @@
 import { RateLimitedError, type BgpPollProvider, type BgpStateInput, type RoutesContext } from '@routemon/contracts';
-import { mapPrefixesWithin, mapRoutes, type RadarEnvelope, type RadarPfx2AsResult, type RadarRoutesResult } from './map';
+import { mapOriginatedBy, mapPrefixesWithin, mapRoutes, type RadarEnvelope, type RadarPfx2AsResult, type RadarRoutesResult } from './map';
 
 export type FetchLike = (input: string, init?: RequestInit) => Promise<Response>;
 
@@ -140,5 +140,10 @@ export class RadarProvider implements BgpPollProvider {
   async prefixesWithin(range: string): Promise<string[]> {
     const env = await this.get<RadarPfx2AsResult>('/radar/bgp/routes/pfx2as', { prefix: range, longestPrefixMatch: 'false' });
     return mapPrefixesWithin(env.result, range);
+  }
+
+  async prefixesOriginatedBy(asn: number): Promise<string[]> {
+    const env = await this.get<RadarPfx2AsResult>('/radar/bgp/routes/pfx2as', { origin: String(asn) });
+    return mapOriginatedBy(env.result, asn);
   }
 }

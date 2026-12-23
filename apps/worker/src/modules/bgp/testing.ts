@@ -46,6 +46,10 @@ export class FakePollProvider implements BgpPollProvider {
   /** Thrown by the next routesForPrefix calls, in order (undefined = succeed). */
   routeErrors: (Error | undefined)[] = [];
   withinErrors: (Error | undefined)[] = [];
+  readonly originCalls: number[] = [];
+  /** Per ASN: prefixes it originates. Default: none. */
+  originated = new Map<number, string[]>();
+  originErrors: (Error | undefined)[] = [];
 
   constructor(private readonly now: () => Date) {}
 
@@ -62,6 +66,13 @@ export class FakePollProvider implements BgpPollProvider {
     const err = this.withinErrors.shift();
     if (err) throw err;
     return this.within.get(range) ?? [range];
+  }
+
+  async prefixesOriginatedBy(asn: number): Promise<string[]> {
+    this.originCalls.push(asn);
+    const err = this.originErrors.shift();
+    if (err) throw err;
+    return this.originated.get(asn) ?? [];
   }
 }
 

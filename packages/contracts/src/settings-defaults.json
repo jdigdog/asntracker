@@ -30,6 +30,8 @@
     "ai.narrator.max_chars": 700,
     "ai.report.wait_hours": 24,
     "ai.report.check_days": 14,
-    "api.asn_names.lookups_per_5min": 60
+    "api.asn_names.lookups_per_5min": 60,
+    "bgp.origin_scan.asns_per_tick": 2,
+    "bgp.origin_scan.max_prefixes_per_asn": 16
   }
 }

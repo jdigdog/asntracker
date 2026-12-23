@@ -141,6 +141,46 @@ export const ROUTES: RouteSpec[] = [
     },
   },
   {
+    method: 'get', path: '/api/asn-announcements', operationId: 'getAsnAnnouncements',
+    summary: 'Where each region ASN of the campaign is announced now and has been, from the route poller. A sighting counts as announced only while its prefix is on the active watch list.', admin: false,
+    params: [query('campaignId', 'Campaign id.', Id, true)],
+    responses: {
+      200: ok('One entry per enabled region, announcing first.', S.AsnAnnouncementsResponse, {
+        campaignId: ex.exampleCampaign.id,
+        at: '2027-01-09T17:10:00Z',
+        announcingCount: 1,
+        latestFirstSeenAt: '2027-01-09T17:03:00Z',
+        items: [
+          {
+            asn: ex.exampleRegion.asn,
+            regionId: ex.exampleRegion.id,
+            regionName: ex.exampleRegion.name,
+            window: { start: ex.exampleRegion.windowStart, end: ex.exampleRegion.windowEnd },
+            status: 'announcing',
+            firstSeenAt: '2027-01-09T17:03:00Z',
+            lastSeenAt: '2027-01-09T17:09:00Z',
+            prefixes: [
+              {
+                prefix: '192.0.2.0/24',
+                regionId: ex.exampleRegion.id,
+                firstSeenAt: '2027-01-09T17:03:00Z',
+                liveSince: '2027-01-09T17:03:00Z',
+                lastSeenAt: '2027-01-09T17:09:00Z',
+                asOrigin: true,
+                everAsOrigin: true,
+                peerShare: 0.82,
+                goneAt: null,
+                watched: true,
+              },
+            ],
+          },
+        ],
+        truncated: false,
+      }),
+      400: E400, 401: E401, 404: E404,
+    },
+  },
+  {
     method: 'get', path: '/api/mesh', operationId: 'getMesh', summary: 'Source x target state at an instant.', admin: false,
     params: [query('campaignId', 'Campaign id.', Id, true), query('at', 'Instant (UTC); defaults to now.', IsoTimestamp)],
     responses: {
