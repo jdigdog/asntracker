@@ -20,8 +20,9 @@ import { regionLookup } from './regions';
  * Stream listener: the behaviour of the worker's `streamListener` Durable Object, one object per
  * campaign (named by campaign id). It holds one stream socket, and only while some region of the
  * campaign is in window mode (window start - cadence.window.margin_minutes .. window end +
- * margin). Outside that it holds no socket and sleeps on an alarm set for the next window start
- * minus the margin.
+ * margin), or during a daily run (bgp.stream.daily_runs_utc, each bgp.stream.daily_run_minutes
+ * long) before the first window. Outside those it holds no socket and sleeps on an alarm set for
+ * the next start.
  *
  * While listening:
  *  - updates are buffered and written with bgpUpdates.insertBatch in batches of at most
@@ -70,17 +71,77 @@ const KEY_ACTIVITY = 'lastActivityAt';
 const RECENT_KEYS = 20_000;
 const MINUTE = 60_000;
 
-type ListenSettings = Pick<Settings, 'cadence.window.margin_minutes' | 'cadence.settle.hours'>;
+type ListenSettings = Pick<
+  Settings,
+  'cadence.window.margin_minutes' | 'cadence.settle.hours' | 'bgp.stream.daily_runs_utc' | 'bgp.stream.daily_run_minutes'
+>;
 
-/** True when any enabled region of the campaign is in window mode at `now`. */
-export function shouldListen(regions: readonly Region[], now: Date, settings: ListenSettings): boolean {
-  return regions.some((r) => r.enabled && regionMode(r, now, settings) === 'window');
+const DAY = 24 * 60 * MINUTE;
+
+/**
+ * When listening for the campaign's first window starts (earliest window start minus the margin),
+ * or null. Disabled regions count too, so disabling a region after its window does not bring the
+ * daily runs back.
+ */
+function firstWindowListenStart(regions: readonly Region[], settings: ListenSettings): number | null {
+  const margin = settings['cadence.window.margin_minutes'] * MINUTE;
+  let first: number | null = null;
+  for (const r of regions) {
+    const start = Date.parse(r.windowStart) - margin;
+    if (first === null || start < first) first = start;
+  }
+  return first;
 }
 
-/** The next instant after `now` at which listening starts (window start minus the margin), or null. */
+/** Offsets from UTC midnight (ms) of the configured daily runs. */
+function dailyRunOffsets(settings: ListenSettings): number[] {
+  return (settings['bgp.stream.daily_runs_utc'] ?? []).map((hhmm) => {
+    const [h, m] = hhmm.split(':').map(Number);
+    return (h! * 60 + m!) * MINUTE;
+  });
+}
+
+/**
+ * True when a daily run (bgp.stream.daily_runs_utc, each lasting bgp.stream.daily_run_minutes)
+ * covers `now` and `now` is before the campaign's first window listen start. Daily runs stop
+ * once the first window is reached; window listening takes over from there.
+ */
+export function inDailyRun(regions: readonly Region[], now: Date, settings: ListenSettings): boolean {
+  const first = firstWindowListenStart(regions, settings);
+  const t = now.getTime();
+  if (first === null || t >= first) return false;
+  const length = settings['bgp.stream.daily_run_minutes'] * MINUTE;
+  const midnight = Math.floor(t / DAY) * DAY;
+  // A run that started yesterday may still be going.
+  return dailyRunOffsets(settings).some((off) =>
+    [midnight + off, midnight - DAY + off].some((start) => t >= start && t < start + length && start < first),
+  );
+}
+
+/** The next daily run start after `now` that falls before the first window listen start, or null. */
+function nextDailyRunStart(regions: readonly Region[], now: Date, settings: ListenSettings): number | null {
+  const first = firstWindowListenStart(regions, settings);
+  const t = now.getTime();
+  if (first === null || t >= first) return null;
+  const midnight = Math.floor(t / DAY) * DAY;
+  let best: number | null = null;
+  for (const off of dailyRunOffsets(settings)) {
+    for (const start of [midnight + off, midnight + DAY + off]) {
+      if (start > t && start < first && (best === null || start < best)) best = start;
+    }
+  }
+  return best;
+}
+
+/** True when any enabled region of the campaign is in window mode at `now`, or a daily run is on. */
+export function shouldListen(regions: readonly Region[], now: Date, settings: ListenSettings): boolean {
+  return regions.some((r) => r.enabled && regionMode(r, now, settings) === 'window') || inDailyRun(regions, now, settings);
+}
+
+/** The next instant after `now` at which listening starts (a daily run, or window start minus the margin), or null. */
 export function nextListenStart(regions: readonly Region[], now: Date, settings: ListenSettings): Date | null {
   const margin = settings['cadence.window.margin_minutes'] * MINUTE;
-  let best: number | null = null;
+  let best: number | null = nextDailyRunStart(regions, now, settings);
   for (const r of regions) {
     if (!r.enabled) continue;
     const start = Date.parse(r.windowStart) - margin;

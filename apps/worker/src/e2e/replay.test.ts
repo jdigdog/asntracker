@@ -167,6 +167,8 @@ async function replay(): Promise<Replay> {
   });
 
   await loadSeed(repos, scenario.seed, { now: SEED_AT });
+  // This replay checks window listening; daily pre-window stream runs are covered in listener.test.ts.
+  await repos.settings.set('bgp.stream.daily_runs_utc', [], 'test', SEED_AT);
   // The watch list as the bgp module's refresh leaves it; the poller keeps it fresh from here.
   for (const w of scenario.watchedPrefixes) {
     await repos.watchedPrefixes.upsert({ campaignId, prefix: w.prefix, parentRange: w.parentRange, regionId: w.regionId, origin: w.origin, firstSeenAt: SEED_AT, lastSeenAt: SEED_AT, active: true });

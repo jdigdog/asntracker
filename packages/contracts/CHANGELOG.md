@@ -3,6 +3,15 @@
 Every change to `packages/contracts` is recorded here. Breaking changes bump the major
 version, and queue message schema changes bump `MESSAGE_VERSION`.
 
+## 1.10.0 (daily stream runs before the first window)
+
+Additive.
+
+- Settings keys `bgp.stream.daily_runs_utc` (`["04:00", "16:00"]`; `[]` turns them off) and
+  `bgp.stream.daily_run_minutes` (60): the stream listener also connects at these UTC times of
+  day for this long, but only until the campaign's first window listen start (first window
+  start minus `cadence.window.margin_minutes`). After that it listens around windows only.
+
 ## 1.9.0 (announcements of the new ASNs)
 
 Additive.

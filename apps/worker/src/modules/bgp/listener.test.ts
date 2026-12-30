@@ -4,7 +4,7 @@ import { BGP_STREAM_FIXTURES, loadFixture } from '@routemon/contracts/fixtures';
 import { NO_PROVIDERS, captureLogger, createTestContext, createTestDb, fixedClock, FakeBus } from '@routemon/contracts/testing';
 import { MAX_UPDATE_BATCH, createRepositories, createSettingsReader, loadSeed } from '@routemon/storage';
 import { beforeEach, describe, expect, it } from 'vitest';
-import { DEFAULTS, createStreamListener, nextListenStart, shouldListen, type StreamListener } from './listener';
+import { DEFAULTS, createStreamListener, inDailyRun, nextListenStart, shouldListen, type StreamListener } from './listener';
 import { FakeStreamProvider, fakeDurableState, manualTimers } from './testing';
 
 const SEED = JSON.parse(readFileSync(new URL('../../../../../seed/campaign-1.json', import.meta.url), 'utf8')) as {
@@ -28,17 +28,20 @@ interface Harness {
   settle(): Promise<void>;
 }
 
-async function harness(start: string, opts: { maxBatch?: number; maxBuffer?: number } = {}): Promise<Harness> {
+async function harness(start: string, opts: { maxBatch?: number; maxBuffer?: number; dailyRuns?: string[] } = {}): Promise<Harness> {
   const db = createTestDb();
   let n = 0;
   const repos = createRepositories(db, { newId: () => `gap-${++n}` });
   await loadSeed(repos, SEED, { now: '2026-12-18T00:00:00Z' });
+  // Window tests run with daily pre-window runs off unless a test asks for them.
+  await repos.settings.set('bgp.stream.daily_runs_utc', opts.dailyRuns ?? [], 'test', '2026-12-18T00:00:00Z');
   const clock = fixedClock(start);
   const stream = new FakeStreamProvider();
   const bus = new FakeBus();
   const timers = manualTimers();
   const state = fakeDurableState();
-  const listener = createStreamListener({ timers, ...opts });
+  const { dailyRuns: _dailyRuns, ...listenerOpts } = opts;
+  const listener = createStreamListener({ timers, ...listenerOpts });
   const ctx = createTestContext({
     repos,
     settings: createSettingsReader(repos.settings),
@@ -377,5 +380,84 @@ describe('stream listener: starts and stops from the seed schedule', () => {
     expect(shouldListen(regions, new Date('2027-01-09T15:59:59Z'), s)).toBe(false);
     expect(shouldListen(regions, new Date('2027-01-09T16:00:00Z'), s)).toBe(true);
     expect(nextListenStart(regions, new Date('2027-02-01T00:00:00Z'), s)).toBeNull();
+  });
+});
+
+describe('stream listener: daily runs before the first window', () => {
+  it('connects at each daily run for its length, then only around windows from the first window on', async () => {
+    const h = await harness('2027-01-07T00:00:00Z', { dailyRuns: ['04:00', '16:00'] });
+    const res = (await (await h.arm()).json()) as { listening: boolean; nextAlarm: string };
+    expect(res.listening).toBe(false);
+    expect(res.nextAlarm).toBe('2027-01-07T04:00:00.000Z');
+
+    const regions: Region[] = await h.repos.regions.listByCampaign(CAMPAIGN);
+    const settings = await h.ctx.settings.all();
+    const inWindow = (t: Date) => [...regionModes(regions, t, settings).values()].includes('window');
+
+    const opened: string[] = [];
+    const closed: string[] = [];
+    let wasOpen = false;
+    let wakes = 0;
+    while (h.state.alarmAt() && Date.parse(h.state.alarmAt()!) < Date.parse('2027-01-11T00:00:00Z') && wakes < 20_000) {
+      const at = h.state.alarmAt()!;
+      await h.alarm(at);
+      wakes += 1;
+      const open = h.stream.openCount === 1;
+      expect(open).toBe(inWindow(new Date(at)) || inDailyRun(regions, new Date(at), settings));
+      if (open && !wasOpen) opened.push(at);
+      if (!open && wasOpen) closed.push(at);
+      wasOpen = open;
+    }
+    // Two one-hour runs a day until the Seoul window; the Jan 9 16:00 run is the window's own start.
+    expect(opened.slice(0, 6)).toEqual([
+      '2027-01-07T04:00:00.000Z',
+      '2027-01-07T16:00:00.000Z',
+      '2027-01-08T04:00:00.000Z',
+      '2027-01-08T16:00:00.000Z',
+      '2027-01-09T04:00:00.000Z',
+      '2027-01-09T16:00:00.000Z',
+    ]);
+    expect(closed.slice(0, 5)).toEqual([
+      '2027-01-07T05:00:00.000Z',
+      '2027-01-07T17:00:00.000Z',
+      '2027-01-08T05:00:00.000Z',
+      '2027-01-08T17:00:00.000Z',
+      '2027-01-09T05:00:00.000Z',
+    ]);
+    // After the first window, no daily runs: the next opening is the next window.
+    expect(closed[5]).toBe('2027-01-09T23:31:00.000Z');
+    expect(opened[6]).toBe('2027-01-10T04:00:00.000Z');
+    expect(closed[6]).toBe('2027-01-10T08:01:00.000Z');
+    expect(opened.filter((t) => t.endsWith('16:00:00.000Z') && t > '2027-01-09T16:00:00.000Z')).toEqual([]);
+  });
+
+  it('helpers: a run crossing midnight, an empty list, and nothing once the first window is reached', async () => {
+    const h = await harness('2026-12-30T00:00:00Z', { dailyRuns: ['23:30'] });
+    const regions = await h.repos.regions.listByCampaign(CAMPAIGN);
+    const s = await h.ctx.settings.all();
+    expect(inDailyRun(regions, new Date('2026-12-30T23:29:59Z'), s)).toBe(false);
+    expect(inDailyRun(regions, new Date('2026-12-30T23:30:00Z'), s)).toBe(true);
+    expect(inDailyRun(regions, new Date('2026-12-31T00:29:59Z'), s)).toBe(true);
+    expect(inDailyRun(regions, new Date('2026-12-31T00:30:00Z'), s)).toBe(false);
+    expect(nextListenStart(regions, new Date('2026-12-30T12:00:00Z'), s)?.toISOString()).toBe('2026-12-30T23:30:00.000Z');
+    expect(inDailyRun(regions, new Date('2027-01-12T23:45:00Z'), s)).toBe(false);
+    const off = { ...s, 'bgp.stream.daily_runs_utc': [] };
+    expect(inDailyRun(regions, new Date('2026-12-30T23:45:00Z'), off)).toBe(false);
+    expect(nextListenStart(regions, new Date('2026-12-30T12:00:00Z'), off)?.toISOString()).toBe('2027-01-09T16:00:00.000Z');
+  });
+
+  it('daily runs stay over once the first window is reached, even if that region is disabled later', async () => {
+    const h = await harness('2027-01-10T00:00:00Z', { dailyRuns: ['04:00', '16:00'] });
+    const regions = await h.repos.regions.listByCampaign(CAMPAIGN);
+    const s = await h.ctx.settings.all();
+    const withoutFirst = regions.map((r) => (r.id === SEOUL ? { ...r, enabled: false } : r));
+    expect(inDailyRun(withoutFirst, new Date('2027-01-10T16:30:00Z'), s)).toBe(false);
+  });
+
+  it('the shipped default is two one-hour runs at 04:00 and 16:00 UTC', async () => {
+    const { parseSetting } = await import('@routemon/contracts');
+    expect(parseSetting('bgp.stream.daily_runs_utc', undefined)).toEqual(['04:00', '16:00']);
+    expect(parseSetting('bgp.stream.daily_run_minutes', undefined)).toBe(60);
+    expect(() => parseSetting('bgp.stream.daily_runs_utc', ['4pm'])).toThrow();
   });
 });
