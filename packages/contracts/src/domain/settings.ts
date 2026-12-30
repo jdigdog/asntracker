@@ -96,6 +96,17 @@ export const SettingsSchema = z
     'bgp.origin_scan.asns_per_tick': z.number().int().min(0).default(2),
     /** Most prefixes outside the published ranges the origin scan watches per ASN. They poll at baseline cadence. */
     'bgp.origin_scan.max_prefixes_per_asn': positiveInt.default(16),
+    // 1.10.0: scheduled stream runs before the first window.
+    /**
+     * UTC times of day ("HH:MM") at which the stream listener also connects, but only before the
+     * campaign's first window opens (first window start minus cadence.window.margin_minutes).
+     * From then on it listens around windows only. An empty list turns the daily runs off.
+     */
+    'bgp.stream.daily_runs_utc': z
+      .array(z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, 'expected HH:MM (UTC)'))
+      .default(['04:00', '16:00']),
+    /** How long each daily stream run lasts, in minutes. */
+    'bgp.stream.daily_run_minutes': positiveInt.max(720).default(60),
   })
   .meta({ id: 'Settings' });
 export type Settings = z.infer<typeof SettingsSchema>;

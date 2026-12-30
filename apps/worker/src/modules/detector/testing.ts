@@ -50,6 +50,8 @@ export const TEST_SETTINGS: Settings = {
   'api.asn_names.lookups_per_5min': 60,
   'bgp.origin_scan.asns_per_tick': 2,
   'bgp.origin_scan.max_prefixes_per_asn': 16,
+  'bgp.stream.daily_runs_utc': ['04:00', '16:00'],
+  'bgp.stream.daily_run_minutes': 60,
 };
 
 export const SOURCE = 'test:src:metro-a';

@@ -24,6 +24,8 @@ async function setup() {
   const db = createTestDb();
   const repos = createRepositories(db);
   await loadSeed(repos, SEED, { now: SEED_AT });
+  // These tests check window listening; daily pre-window runs are covered in listener.test.ts.
+  await repos.settings.set('bgp.stream.daily_runs_utc', [], 'test', SEED_AT);
   const clock = fixedClock(SEED_AT);
   const log = captureLogger();
   const stream = new FakeStream();
