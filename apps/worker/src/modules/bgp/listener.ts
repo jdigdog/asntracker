@@ -78,12 +78,15 @@ type ListenSettings = Pick<
 
 const DAY = 24 * 60 * MINUTE;
 
-/** When listening for the first window starts (earliest enabled window start minus the margin), or null. */
+/**
+ * When listening for the campaign's first window starts (earliest window start minus the margin),
+ * or null. Disabled regions count too, so disabling a region after its window does not bring the
+ * daily runs back.
+ */
 function firstWindowListenStart(regions: readonly Region[], settings: ListenSettings): number | null {
   const margin = settings['cadence.window.margin_minutes'] * MINUTE;
   let first: number | null = null;
   for (const r of regions) {
-    if (!r.enabled) continue;
     const start = Date.parse(r.windowStart) - margin;
     if (first === null || start < first) first = start;
   }

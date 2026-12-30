@@ -32,7 +32,7 @@ Contracts, other modules. You store BGP facts; raising events is the Detector's 
    every minute in window watch, every 5 minutes in settle. Emits `bgp.ingested`.
 5. **RIS Live listener.** A Durable Object holding one WebSocket, subscribed by each campaign
    ASN in path and by each watched range with more-specifics. Started by alarm one hour before
-   a window, stopped one hour after. Writes `BgpUpdate` rows in batches, emits `bgp.ingested`.
+   a window, stopped one hour after. Writes `BgpUpdate` rows in batches, emits `bgp.ingested`. Before the first window it also runs daily at `bgp.stream.daily_runs_utc` for `bgp.stream.daily_run_minutes`.
 6. **Resilience.** Reconnect with backoff; record coverage gaps as rows so the UI can show
    "no data" instead of "no change"; cap batch size.
 

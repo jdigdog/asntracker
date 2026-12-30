@@ -101,6 +101,7 @@ export const SettingsSchema = z
      * UTC times of day ("HH:MM") at which the stream listener also connects, but only before the
      * campaign's first window opens (first window start minus cadence.window.margin_minutes).
      * From then on it listens around windows only. An empty list turns the daily runs off.
+     * A changed list reaches the listener at its next hourly arm, so set a new time over an hour ahead.
      */
     'bgp.stream.daily_runs_utc': z
       .array(z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, 'expected HH:MM (UTC)'))

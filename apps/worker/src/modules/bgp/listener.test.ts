@@ -446,6 +446,14 @@ describe('stream listener: daily runs before the first window', () => {
     expect(nextListenStart(regions, new Date('2026-12-30T12:00:00Z'), off)?.toISOString()).toBe('2027-01-09T16:00:00.000Z');
   });
 
+  it('daily runs stay over once the first window is reached, even if that region is disabled later', async () => {
+    const h = await harness('2027-01-10T00:00:00Z', { dailyRuns: ['04:00', '16:00'] });
+    const regions = await h.repos.regions.listByCampaign(CAMPAIGN);
+    const s = await h.ctx.settings.all();
+    const withoutFirst = regions.map((r) => (r.id === SEOUL ? { ...r, enabled: false } : r));
+    expect(inDailyRun(withoutFirst, new Date('2027-01-10T16:30:00Z'), s)).toBe(false);
+  });
+
   it('the shipped default is two one-hour runs at 04:00 and 16:00 UTC', async () => {
     const { parseSetting } = await import('@routemon/contracts');
     expect(parseSetting('bgp.stream.daily_runs_utc', undefined)).toEqual(['04:00', '16:00']);

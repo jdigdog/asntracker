@@ -24,7 +24,7 @@ path, not only at the origin.
 | Scheduler | Cron Trigger, every minute | Decides mode per region (baseline, window watch, settle) and enqueues jobs |
 | Probe collector | Worker + Queue | Tick N creates measurements; a later tick fetches results |
 | BGP poller | Worker + Queue | Radar routes per watched prefix |
-| RIS Live listener | Durable Object | One WebSocket, armed around each window |
+| RIS Live listener | Durable Object | One WebSocket, armed around each window, plus daily runs (`bgp.stream.daily_runs_utc`) before the first window |
 | Detector | Worker + Queue | Enrichment, hashing, baselines, events, incidents |
 | Index store | D1 | Queryable tables |
 | Raw store | R2 | Every raw provider response |
